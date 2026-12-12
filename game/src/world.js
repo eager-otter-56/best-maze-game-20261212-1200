@@ -1,6 +1,6 @@
-// World state for one level run: the cartographer, lantern oil, keys
-// and gates, chalk marks, pickups, patrolling shades, and the live
-// TIME / STEPS / EXPLORED counters the atlas panel reports.
+// World state for one board run: the chip, its charge, fuses and
+// relay gates, silkscreen marks, pickups, patrolling static, and the
+// live TIME / STEPS / MAPPED counters the schematic panel reports.
 
 import { LEVELS, TUNING } from './config.js';
 import { makeRng, shuffle } from './random.js';
@@ -8,6 +8,7 @@ import {
   DIR, astar, bfsDistances, cellIndex, deadEnds, generateMaze,
   neighbours, shortestPath, wallSegments,
 } from './maze.js';
+import { updateProbe } from './probe.js';
 
 export function createWorld(levelIndex) {
   const level = LEVELS[levelIndex];
@@ -70,7 +71,12 @@ export function createWorld(levelIndex) {
     },
     shades,
     pickups,
-    chalkMarks: [],          // {x, y, dx, dy} arrows left on the floor
+    chalkMarks: [],          // {x, y, dx, dy} silkscreen arrows on the board
+    routeTrail: [{ x: maze.start.x, y: maze.start.y }], // cells actually walked
+    routePreview: null,      // dashed A* preview cells (hover / click-walk)
+    probe: null,             // in-flight probe pulse {x, y, age}
+    probeCooldown: 0,
+    floaters: [],            // rising pickup text {x, y, text, life, colour}
     explored: new Set(),     // cell indices inked into the atlas
     keysHeld: [],            // colour indices of keys in hand
     chalk: TUNING.chalkStart,
@@ -99,7 +105,7 @@ export function exploredPercent(world) {
   return Math.round((world.explored.size / (world.maze.w * world.maze.h)) * 100);
 }
 
-export function lanternRadius(world) {
+export function glowRadius(world) {
   const t = Math.max(0, Math.min(1, world.oil / 100));
   return TUNING.lanternMin + (TUNING.lanternMax - TUNING.lanternMin) * t;
 }
@@ -125,16 +131,16 @@ export function closedGateEdges(world) {
   return new Set(world.maze.gates.filter((g) => !g.open).map((g) => g.edge));
 }
 
-// Score breakdown shown on the clear panel. Exploring and saving oil
+// Score breakdown shown on the clear panel. Mapping and saving charge
 // pay; time and steps cost. Pure function so tests can pin the maths.
 export function scoreBreakdown(world) {
   const base = 2000;
   const exploreBonus = exploredPercent(world) * 12;
-  const oilBonus = Math.round(world.oil) * 8;
+  const chargeBonus = Math.round(world.oil) * 8;
   const timePenalty = Math.round(world.time) * 4;
   const stepPenalty = world.steps * 2;
-  const total = Math.max(100, base + exploreBonus + oilBonus - timePenalty - stepPenalty);
-  return { base, exploreBonus, oilBonus, timePenalty, stepPenalty, total };
+  const total = Math.max(100, base + exploreBonus + chargeBonus - timePenalty - stepPenalty);
+  return { base, exploreBonus, chargeBonus, timePenalty, stepPenalty, total };
 }
 
 export function starsFor(world) {
@@ -143,7 +149,7 @@ export function starsFor(world) {
   return 1;
 }
 
-function say(world, text) {
+export function sayMessage(world, text) {
   world.message = text;
   world.messageTime = 2.6;
 }
@@ -187,8 +193,9 @@ function collide(world, p, radius) {
   p.y = Math.max(radius, Math.min(world.maze.h - radius, p.y));
 }
 
-// Click-to-walk: A* through explored cells only, so the atlas is the
-// limit of what the cartographer can plan.
+// Click-to-walk: A* through mapped cells only, so the schematic is
+// the limit of what the chip can plan. The dashed route preview shows
+// the same path before and while it walks.
 export function planWalk(world, cellX, cellY) {
   const from = playerCell(world);
   const path = astar(
@@ -197,14 +204,31 @@ export function planWalk(world, cellX, cellY) {
   );
   if (path && path.length > 1) {
     world.walkPath = path.slice(1).map((c) => ({ x: c.x + 0.5, y: c.y + 0.5 }));
+    world.routePreview = path;
     return true;
   }
   return false;
 }
 
+// Hover preview: the dashed A* route to a mapped cell, without
+// committing to walk it. Returns true when a route exists.
+export function previewRoute(world, cellX, cellY) {
+  const from = playerCell(world);
+  if (from.x === cellX && from.y === cellY) {
+    world.routePreview = null;
+    return false;
+  }
+  const path = astar(
+    world.maze, from.x, from.y, cellX, cellY,
+    closedGateEdges(world), world.explored,
+  );
+  world.routePreview = path && path.length > 1 ? path : null;
+  return Boolean(world.routePreview);
+}
+
 export function dropChalk(world) {
   if (world.chalk <= 0) {
-    say(world, 'Out of chalk!');
+    sayMessage(world, 'Out of silkscreen marks!');
     return false;
   }
   const cell = playerCell(world);
@@ -272,7 +296,7 @@ function updateShade(world, shade, dt, events) {
     player.knockY = (dy / pushLen) * 7;
     player.invulnerable = TUNING.invulnerableSeconds;
     shade.stun = 1.6;
-    say(world, 'A shade snuffs your lantern! -15% oil');
+    sayMessage(world, 'Static drains your charge! -15%');
     events.push('shade-hit');
   }
 }
@@ -285,6 +309,12 @@ export function updateWorld(world, dt, input) {
   if (world.cleared) return events;
   world.time += dt;
   if (world.messageTime > 0) world.messageTime -= dt;
+  updateProbe(world, dt);
+  for (const floater of world.floaters) {
+    floater.life -= dt;
+    floater.y -= dt * 0.55;
+  }
+  world.floaters = world.floaters.filter((floater) => floater.life > 0);
   const { player } = world;
   if (player.invulnerable > 0) player.invulnerable -= dt;
 
@@ -295,7 +325,10 @@ export function updateWorld(world, dt, input) {
 
   let moveX = input.moveX;
   let moveY = input.moveY;
-  if (moveX || moveY) world.walkPath = null; // keys override click-walk
+  if (moveX || moveY) {
+    world.walkPath = null; // keys override click-walk
+    world.routePreview = null;
+  }
   if (!moveX && !moveY && world.walkPath && world.walkPath.length) {
     const target = world.walkPath[0];
     const dx = target.x - player.x;
@@ -345,6 +378,8 @@ export function updateWorld(world, dt, input) {
   if (cellIdx !== world.lastCell) {
     world.steps++;
     world.lastCell = cellIdx;
+    world.routeTrail.push({ x: cell.x, y: cell.y });
+    if (world.routeTrail.length > 900) world.routeTrail.shift();
     if (world.steps % 2 === 0) events.push('step');
   }
   markExplored(world);
@@ -356,15 +391,19 @@ export function updateWorld(world, dt, input) {
     pickup.taken = true;
     if (pickup.kind === 'key') {
       world.keysHeld.push(pickup.colourIndex);
-      say(world, 'Key found! Find the matching gate.');
+      sayMessage(world, 'Fuse found! Find the matching relay.');
       events.push('key');
     } else if (pickup.kind === 'oil') {
       world.oil = Math.min(100, world.oil + TUNING.oilFlask);
-      say(world, `Oil +${TUNING.oilFlask}%`);
+      sayMessage(world, `Battery +${TUNING.oilFlask}% charge`);
+      world.floaters.push({
+        x: pickup.x + 0.5, y: pickup.y + 0.2,
+        text: `+${TUNING.oilFlask}%`, life: 1.4, colour: '#9be838',
+      });
       events.push('oil');
     } else {
       world.chalk += TUNING.chalkPickup;
-      say(world, `Chalk +${TUNING.chalkPickup}`);
+      sayMessage(world, `Silkscreen marks +${TUNING.chalkPickup}`);
       events.push('chalk');
     }
   }
@@ -380,10 +419,10 @@ export function updateWorld(world, dt, input) {
     if (keyAt >= 0) {
       gate.open = true;
       world.keysHeld.splice(keyAt, 1);
-      say(world, 'The gate swings open!');
+      sayMessage(world, 'Relay open — signal through!');
       events.push('gate');
     } else if (world.messageTime <= 0) {
-      say(world, 'Locked. The key hides in a dead end.');
+      sayMessage(world, 'Relay locked. Its fuse hides in a dead end.');
     }
   }
 

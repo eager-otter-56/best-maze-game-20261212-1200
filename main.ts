@@ -1,4 +1,4 @@
-// Lantern Atlas hand-in program.
+// TRACEROUTE hand-in program.
 //
 // Copies game/ and screenshots/ from this repository into the output
 // directory (MAKEFUN_OUTPUT_DIR outside the grader, /output inside it)
@@ -64,7 +64,7 @@ function copyTree(name: string): number {
 
 function main(): void {
   if (!existsSync(join(repoDir, 'game', 'index.html'))) {
-    throw new Error('game/index.html missing — run from the Lantern Atlas repository');
+    throw new Error('game/index.html missing — run from the TRACEROUTE repository');
   }
   mkdirSync(outputDir, { recursive: true });
   const gameFiles = copyTree('game');
@@ -77,7 +77,7 @@ function main(): void {
 
   const size = statSync(dossierPath).size;
   console.log(
-    `Lantern Atlas: copied ${gameFiles} game files and ${screenshots} screenshots, `
+    `TRACEROUTE: copied ${gameFiles} game files and ${screenshots} screenshots, `
     + `dossier.json ${size} bytes -> ${outputDir}`,
   );
 }

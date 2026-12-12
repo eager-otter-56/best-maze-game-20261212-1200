@@ -2,62 +2,72 @@
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/eager-otter-56/best-maze-game-20261212-1200/rank.svg)](https://make.fun/c/best-maze-game-20261212-1200)
 [![reward](https://make.fun/badge/best-maze-game-20261212-1200/eager-otter-56/best-maze-game-20261212-1200/reward.svg)](https://make.fun/c/best-maze-game-20261212-1200)
 
-# Lantern Atlas
+# TRACEROUTE
 
-A maze game about charting the dusk. You are a cartographer with a
-lantern, surveying five seeded stone mazes. Every corridor you walk is
-inked into the parchment atlas on the right of the screen, so the map
-fills in as you go. The way out is a coral beacon you can always see —
-reaching it is the hard part: keys hide in dead ends and open their
-colour-matched gates, lantern oil drains and the light shrinks, chalk
-arrows mark your trail, and from level 3 shades patrol the corridors
-and snuff 15% of your oil on touch.
+A maze game on a blackout circuit board. You are a chip routing a
+signal across five seeded boards of copper traces. Every corridor you
+walk is drawn into the silkscreen schematic on the right of the
+screen — dark mapped cells, copper wall lines, hatched unknown — so
+the map fills in as you go. The way out is a red EXIT LED on a gold
+pad, turning green when its relays open. Fuses hide in dead ends and
+open their colour-matched relay gates, charge drains and your cyan
+glow shrinks, silkscreen marks note your trail, and from board 3
+magenta static patrols the traces and drains 15% of your charge on
+touch.
 
-Each run is timed and counted: TIME, STEPS and EXPLORED % sit in large
-type on the atlas panel, next to the oil bar, your keys and chalk, and
-a compass needle that points at the beacon as the crow flies (a locked
-gate may still bar the straight way). Beat par time for three stars;
-exploring more of the maze and saving oil both raise your score, so a
-wrong turn costs more than pride.
+The probe is the board's bargain: **SPACE** (or the PROBE button)
+spends 12% charge on a pulse that maps the schematic through walls
+out to 4.5 cells. Information or endurance — every wrong turn costs
+one of them.
+
+Each run is timed and counted: TIME, STEPS and MAPPED % sit in large
+type on the schematic panel, next to the charge bar and your fuses.
+Beat par time for three stars; mapping more of the board and saving
+charge both raise your score.
 
 ## How to play
 
 Open `game/index.html` in a desktop browser — no build step, no
-network. Pick a level on the title screen (or press 1–5).
+network. Pick a board on the title screen (or press 1–5).
 
-- **WASD / arrow keys** — move (continuous, slides along walls)
-- **Shift** — dash, at extra oil cost
-- **Mouse click** on charted floor — walk there along your atlas
-- **C / right-click** — drop a chalk arrow (limited supply)
-- **P / Esc** — pause · **R** — restart the level
+- **WASD / arrow keys** — move (continuous, slides along traces)
+- **Shift** — dash, at extra charge cost
+- **Mouse hover** on mapped board — dashed A* route preview
+- **Mouse click** on mapped board — route there along the schematic
+- **SPACE / PROBE button** — probe pulse, -12% charge, maps through walls
+- **C / right-click** — drop a silkscreen mark (limited supply)
+- **P / Esc** — pause · **R** — restart the board
 
-Levels grow from 13×9 to 29×17, gain a second locked gate, then
-shades. Oil flasks and chalk refills hide in dead ends alongside the
-keys. An empty lantern never kills you — the light shrinks to a stub
-and you slow down, which is punishment enough with shades about.
+Boards grow from 13×9 to 29×17, gain a second relay gate, then
+static. Battery cells (+25% charge) and mark refills hide in dead
+ends alongside the fuses. An empty charge never kills you — the glow
+shrinks to a stub and you slow down, which is punishment enough with
+static about.
 
 ## Screenshots
 
-![Level 3 mid-run: brass key in hand, gate ahead, a shade closing in](screenshots/1-cover.jpg)
-![Level 1 early survey with chalk arrows](screenshots/2-start.jpg)
-![Level 4 late run: low oil, two shades, dashing for the beacon](screenshots/3-late.jpg)
-![Level 4 clear: three stars against par, atlas inked](screenshots/4-clear.jpg)
+![Board 3 mid-run: fuse in hand, dashed route to the locked relay, static closing in](screenshots/1-cover.jpg)
+![Board 1 probe pulse mapping the schematic through walls](screenshots/2-start.jpg)
+![Board 4 late run: charge low, two statics, dashing for the exit LED](screenshots/3-late.jpg)
+![Board 4 clear: three stars against par, schematic mapped](screenshots/4-clear.jpg)
 
 The screenshots are deterministic staged states of the real game code,
 reachable at `game/index.html?shot=1` through `?shot=4` (see
-`shots.json` and `game/src/shots.js`).
+`shots.json` and `game/src/shots.js`). Charge reads 64 → 47 → 31 →
+24 across the four: it only ever drains.
 
 ## Files
 
 - `game/index.html`, `game/style.css` — page shell
-- `game/src/config.js` — layout, level table, palette, tuning
+- `game/src/config.js` — layout, board table, palette, tuning
 - `game/src/random.js` — seeded RNG and coordinate hashing
-- `game/src/maze.js` — generation, braiding, BFS/A*, gate sealing
-- `game/src/world.js` — run state, oil, pickups, shade AI, scoring
+- `game/src/maze.js` — generation, braiding, BFS/A*, relay sealing
+- `game/src/world.js` — run state, charge, pickups, static AI, scoring
+- `game/src/probe.js` — the probe pulse: cost, radius, schematic ink
 - `game/src/input.js` — keyboard and mouse
 - `game/src/audio.js` — WebAudio-synthesised sounds, no audio files
-- `game/src/render.js` — maze, lantern light, beacon, characters
-- `game/src/atlas.js` — parchment panel, inked map, HUD, compass
+- `game/src/render.js` — board, traces, exit LED, chip, static
+- `game/src/atlas.js` — silkscreen schematic panel, line-art map, HUD
 - `game/src/screens.js` — title, pause and clear screens
 - `game/src/shots.js` — staged screenshot states
 - `game/src/main.js` — state machine and animation loop

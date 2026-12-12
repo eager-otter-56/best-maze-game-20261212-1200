@@ -1,16 +1,20 @@
-// Logic tests for Lantern Atlas, runnable with plain node:
+// Logic tests for TRACEROUTE, runnable with plain node:
 //   node tests/logic.test.mjs
-// Pins the promises the game makes: every seeded level is solvable,
-// each locked gate truly blocks the shortest path until its key is
-// fetched from a reachable dead end, and the score/star maths is sane.
+// Pins the promises the game makes: every seeded board is solvable,
+// each locked relay truly blocks the shortest path until its fuse is
+// fetched from a reachable dead end, the probe maps through walls at
+// exactly its charge cost, and the score/star maths is sane.
 
 import assert from 'node:assert/strict';
-import { LEVELS } from '../game/src/config.js';
+import { LEVELS, TUNING } from '../game/src/config.js';
 import {
   bfsDistances, cellIndex, deadEnds, edgeKey, generateMaze,
   neighbours, shortestPath,
 } from '../game/src/maze.js';
-import { createWorld, exploredPercent, scoreBreakdown, starsFor } from '../game/src/world.js';
+import {
+  createWorld, exploredPercent, previewRoute, scoreBreakdown, starsFor,
+} from '../game/src/world.js';
+import { fireProbe, probeReady, probeRingRadius, updateProbe } from '../game/src/probe.js';
 
 let checks = 0;
 function check(name, fn) {
@@ -79,18 +83,18 @@ for (const [index, level] of LEVELS.entries()) {
   });
 }
 
-check('score breakdown adds up and rewards exploration and saved oil', () => {
+check('score breakdown adds up and rewards mapping and saved charge', () => {
   const world = createWorld(3);
   world.time = 238;
   world.steps = 341;
-  world.oil = 31;
+  world.oil = 24;
   const totalCells = world.maze.w * world.maze.h;
   world.explored = new Set(Array.from({ length: Math.round(totalCells * 0.92) }, (_, i) => i));
   assert.equal(exploredPercent(world), 92);
   const score = scoreBreakdown(world);
   assert.equal(
     score.total,
-    Math.max(100, score.base + score.exploreBonus + score.oilBonus
+    Math.max(100, score.base + score.exploreBonus + score.chargeBonus
       - score.timePenalty - score.stepPenalty),
   );
   assert.ok(score.total > 1500, `staged clear scores well (${score.total})`);
@@ -113,6 +117,60 @@ check('stars follow par time', () => {
   assert.equal(starsFor(world), 2);
   world.time = 600;
   assert.equal(starsFor(world), 1);
+});
+
+check('probe maps through walls and costs exactly 12% charge', () => {
+  const world = createWorld(2);
+  // Park the chip mid-board with a bare schematic, then pulse.
+  world.player.x = Math.floor(world.maze.w / 2) + 0.5;
+  world.player.y = Math.floor(world.maze.h / 2) + 0.5;
+  world.explored = new Set();
+  world.oil = 59;
+  assert.ok(probeReady(world), 'probe ready at 59% charge');
+  assert.equal(fireProbe(world), true, 'probe fires');
+  assert.equal(world.oil, 59 - TUNING.probeCost, 'charge spent is the probe cost');
+  assert.ok(world.probe, 'ring is in flight');
+  // Every cell within the radius is mapped, walls notwithstanding,
+  // and nothing beyond it is.
+  const r = TUNING.probeRadius;
+  for (let y = 0; y < world.maze.h; y++) {
+    for (let x = 0; x < world.maze.w; x++) {
+      const d = Math.hypot(x + 0.5 - world.player.x, y + 0.5 - world.player.y);
+      assert.equal(
+        world.explored.has(cellIndex(world.maze, x, y)), d <= r,
+        `cell ${x},${y} mapped iff inside probe radius`,
+      );
+    }
+  }
+  assert.ok(exploredPercent(world) > 15, 'probe inks a real patch');
+  // Cooldown blocks an immediate second pulse; ring grows then ends.
+  assert.equal(fireProbe(world), false, 'cooldown blocks spam');
+  assert.equal(world.oil, 47, 'blocked probe spends nothing');
+  updateProbe(world, 0.25);
+  assert.ok(probeRingRadius(world) > 2, 'ring expands');
+  updateProbe(world, 1.0);
+  assert.equal(world.probe, null, 'ring finishes');
+  assert.ok(probeReady(world), 'probe ready again after cooldown');
+  // Too little charge: no fire, no spend.
+  world.oil = TUNING.probeCost - 1;
+  assert.equal(probeReady(world), false);
+  assert.equal(fireProbe(world), false);
+  assert.equal(world.oil, TUNING.probeCost - 1);
+});
+
+check('route preview only routes through mapped cells', () => {
+  const world = createWorld(0);
+  const start = world.maze.start;
+  // Unmapped far corner: no preview.
+  assert.equal(previewRoute(world, world.maze.exit.x, world.maze.exit.y), false);
+  assert.equal(world.routePreview, null);
+  // Map the whole board: preview reaches the exit.
+  for (let i = 0; i < world.maze.w * world.maze.h; i++) world.explored.add(i);
+  assert.equal(previewRoute(world, world.maze.exit.x, world.maze.exit.y), true);
+  assert.ok(world.routePreview.length > 5, 'preview path has length');
+  assert.deepEqual(world.routePreview[0], { x: start.x, y: start.y });
+  const end = world.routePreview[world.routePreview.length - 1];
+  assert.deepEqual(end, { x: world.maze.exit.x, y: world.maze.exit.y });
 });
 
 console.log(`\n${checks} checks passed`);

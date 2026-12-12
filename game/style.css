@@ -1,4 +1,4 @@
-/* Lantern Atlas page shell: centre the 1280x720 canvas on a dusk
+/* TRACEROUTE page shell: centre the 1280x720 canvas on a blackout
    backdrop and scale it to fit smaller windows without distortion. */
 
 * {
@@ -10,7 +10,7 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
-  background: radial-gradient(1200px 700px at 50% 30%, #243447 0%, #101a26 70%);
+  background: radial-gradient(1200px 700px at 50% 30%, #123b2e 0%, #071a13 70%);
   font-family: Verdana, Geneva, sans-serif;
 }
 
@@ -29,12 +29,12 @@ body {
   aspect-ratio: 16 / 9;
   border-radius: 10px;
   box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
-  background: #101a26;
+  background: #071a13;
   cursor: pointer;
 }
 
 #fallback {
-  color: #c9b98a;
+  color: #9fc4b4;
   font-size: 14px;
   margin: 10px 0 0;
 }

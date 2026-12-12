@@ -1,14 +1,17 @@
-// Lantern Atlas — entry point. Owns the game state machine (title,
-// play, pause, clear), the animation loop, click routing, and sound
-// triggers. A ?shot=1..4 parameter stages a deterministic screenshot
-// state instead of starting live play.
+// TRACEROUTE — entry point. Owns the game state machine (title,
+// play, pause, clear), the animation loop, click/hover routing, the
+// probe trigger, and sound triggers. A ?shot=1..4 parameter stages a
+// deterministic screenshot state instead of starting live play.
 
 import { STAGE, VIEW_H, VIEW_W } from './config.js';
 import { createInput } from './input.js';
 import { sounds } from './audio.js';
-import { createWorld, dropChalk, planWalk, scoreBreakdown, updateWorld } from './world.js';
+import {
+  createWorld, dropChalk, planWalk, previewRoute, scoreBreakdown, updateWorld,
+} from './world.js';
+import { fireProbe } from './probe.js';
 import { drawBackdrop, drawStage, drawTopBar, mazeGeometry } from './render.js';
-import { drawPanel } from './atlas.js';
+import { PROBE_BUTTON, drawPanel } from './atlas.js';
 import {
   NEXT_BUTTON, REPLAY_BUTTON, drawClear, drawPause, drawTitle,
   drawTutorialHint, hitButton, levelButtons,
@@ -37,7 +40,7 @@ function startLevel(levelIndex) {
   game.world = createWorld(levelIndex);
   game.screen = 'play';
   game.hint = levelIndex === 0
-    ? 'WASD / arrows to move — follow the coral EXIT beacon!'
+    ? 'WASD / arrows to move — route to the red EXIT LED!'
     : '';
   game.hintTime = 6;
 }
@@ -46,17 +49,18 @@ function handleEvents() {
   for (const event of input.drainEvents()) {
     if (game.screen === 'title') {
       if (event.startsWith('level:')) startLevel(Number(event.slice(6)));
-      else if (event === 'confirm') startLevel(0);
+      else if (event === 'confirm' || event === 'probe') startLevel(0);
     } else if (game.screen === 'play') {
       if (event === 'pause') game.screen = 'pause';
       else if (event === 'restart') startLevel(game.world.levelIndex);
       else if (event === 'chalk' && dropChalk(game.world)) sounds.chalk();
+      else if (event === 'probe' && fireProbe(game.world)) sounds.probe();
     } else if (game.screen === 'pause') {
       if (event === 'pause' || event === 'confirm') game.screen = 'play';
       else if (event === 'restart') startLevel(game.world.levelIndex);
     } else if (game.screen === 'clear') {
       if (event === 'restart') startLevel(game.world.levelIndex);
-      else if (event === 'confirm') advance();
+      else if (event === 'confirm' || event === 'probe') advance();
     }
   }
 }
@@ -81,10 +85,13 @@ function handleClicks() {
         }
       }
     } else if (game.screen === 'play') {
-      if (click.button === 2) {
+      const probeDist = Math.hypot(click.x - PROBE_BUTTON.x, click.y - PROBE_BUTTON.y);
+      if (click.button === 0 && probeDist <= PROBE_BUTTON.r) {
+        if (fireProbe(game.world)) sounds.probe();
+      } else if (click.button === 2) {
         if (dropChalk(game.world)) sounds.chalk();
       } else if (click.button === 0) {
-        // Click charted floor to walk there along the atlas.
+        // Click mapped board to route there along the schematic.
         const geo = mazeGeometry(game.world);
         const cellX = Math.floor((click.x - geo.ox) / geo.cell);
         const cellY = Math.floor((click.y - geo.oy) / geo.cell);
@@ -114,6 +121,24 @@ const EVENT_SOUNDS = {
   clear: () => sounds.clear(),
 };
 
+// Hovering mapped board previews the dashed A* route to that cell.
+function updateHoverPreview() {
+  if (game.screen !== 'play' || game.world.walkPath) return;
+  const { mouse } = input;
+  if (!mouse.inside) {
+    game.world.routePreview = null;
+    return;
+  }
+  const geo = mazeGeometry(game.world);
+  const cellX = Math.floor((mouse.x - geo.ox) / geo.cell);
+  const cellY = Math.floor((mouse.y - geo.oy) / geo.cell);
+  if (cellX >= 0 && cellY >= 0 && cellX < game.world.maze.w && cellY < game.world.maze.h) {
+    previewRoute(game.world, cellX, cellY);
+  } else {
+    game.world.routePreview = null;
+  }
+}
+
 let lastTime = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -123,6 +148,7 @@ function frame(now) {
   if (!staged) {
     handleEvents();
     handleClicks();
+    updateHoverPreview();
     if (game.screen === 'play') {
       const events = updateWorld(game.world, dt, input.movement());
       for (const event of events) {
@@ -160,4 +186,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // Exposed for automated play-testing in a headless browser.
-window.__lanternAtlas = game;
+window.__traceroute = game;

@@ -1,20 +1,42 @@
-// Maze rendering: stone walls with mossy tops on a cream floor, the
-// lantern's warm glow (the maze beyond it only sinks slightly blue, so
-// walls and paths stay readable everywhere), the coral exit beacon,
-// and the little hooded cartographer with an oil ring around them.
+// Maze rendering: tile-block walls under a low-key night (v10). The
+// lantern pool earns the only full-bright warm reveal; charted lanes
+// sit at muted slate, uncharted lanes near-navy, and emissive block
+// rims plus a gold breadcrumb trail keep the structure traceable in
+// the dark. The mint exit beacon and the little hooded cartographer
+// with an oil ring stay bright above the darkness.
 
-import { KEY_COLORS, PALETTE, STAGE, TOP_BAR_H, VIEW_H, VIEW_W } from './config.js';
-import { hash2 } from './random.js';
+import {
+  FOOTER, KEY_COLORS, LEVELS, PALETTE, STAGE, TOP_BAR_H, VIEW_H, VIEW_W,
+} from './config.js';
 import { DIR, cellIndex } from './maze.js';
-import { lanternRadius } from './world.js';
+import { exitHint, ghostPosition, lanternRadius } from './world.js';
+import {
+  drawArtFloor, drawArtWalls, drawAtmosphere, drawDarkness,
+  drawFrameCorners, drawProps, drawStageBackdrop, drawWallRims,
+} from './art.js';
 
-// Pixel geometry of the maze inside the stage box.
+// Pixel geometry of the maze inside the stage box. The stage is a
+// TILE grid, (2W+1) x (2H+1) tiles for a W x H cell maze: every
+// other tile is a full wall block, corridor lanes are the floor
+// tiles between them. Cell (x,y) centres on tile (2x+1, 2y+1).
+// `cell` stays 2 tiles so cell-space positions (player, shades,
+// pickups) map with the same formula as before; `ox/oy` are shifted
+// half a tile so cell centres land on their tile centres.
 export function mazeGeometry(world) {
-  const cell = Math.min(STAGE.w / world.maze.w, STAGE.h / world.maze.h);
+  const tilesW = world.maze.w * 2 + 1;
+  const tilesH = world.maze.h * 2 + 1;
+  const tile = Math.min(STAGE.w / tilesW, STAGE.h / tilesH);
+  const tileOx = STAGE.x + (STAGE.w - tile * tilesW) / 2;
+  const tileOy = STAGE.y + (STAGE.h - tile * tilesH) / 2;
   return {
-    cell,
-    ox: STAGE.x + (STAGE.w - cell * world.maze.w) / 2,
-    oy: STAGE.y + (STAGE.h - cell * world.maze.h) / 2,
+    tile,
+    tilesW,
+    tilesH,
+    tileOx,
+    tileOy,
+    cell: tile * 2,
+    ox: tileOx + tile / 2,
+    oy: tileOy + tile / 2,
   };
 }
 
@@ -47,112 +69,52 @@ export function drawBackdrop(ctx) {
 export function drawTopBar(ctx, world, score) {
   ctx.fillStyle = '#0d1622';
   ctx.fillRect(0, 0, VIEW_W, TOP_BAR_H);
-  ctx.fillStyle = PALETTE.coral;
+  ctx.fillStyle = PALETTE.gold;
   ctx.fillRect(0, TOP_BAR_H - 3, VIEW_W, 3);
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#f7ecc9';
+  ctx.fillStyle = '#ffd166'; // title gold pops off the navy bar
   ctx.font = 'bold 30px Georgia, serif';
   ctx.fillText('LANTERN ATLAS', 20, TOP_BAR_H / 2 + 1);
   ctx.font = '15px Georgia, serif';
   ctx.fillStyle = '#c9b98a';
   ctx.fillText(`Level ${world.levelIndex + 1} · ${world.level.name}`, 330, TOP_BAR_H / 2 + 2);
 
-  // Level progress dots.
-  for (let i = 0; i < 5; i++) {
-    const x = 610 + i * 34;
+  // Campaign progress dots, one per level.
+  for (let i = 0; i < LEVELS.length; i++) {
+    const x = 596 + i * 27;
     ctx.beginPath();
-    ctx.arc(x, TOP_BAR_H / 2, 10, 0, Math.PI * 2);
+    ctx.arc(x, TOP_BAR_H / 2, 9, 0, Math.PI * 2);
     ctx.fillStyle = i < world.levelIndex ? PALETTE.gold
-      : i === world.levelIndex ? PALETTE.coral : '#3a4a5c';
+      : i === world.levelIndex ? PALETTE.mint : '#3a4a5c';
     ctx.fill();
     ctx.fillStyle = '#101a26';
-    ctx.font = 'bold 12px Verdana, sans-serif';
+    ctx.font = 'bold 10px Verdana, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(String(i + 1), x, TOP_BAR_H / 2 + 1);
   }
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#c9b98a';
-  ctx.font = '14px Verdana, sans-serif';
+  // Tabular condensed numerals: game-HUD, not bookish serif.
+  ctx.font = '14px "Arial Narrow", Arial, sans-serif';
   ctx.fillText(`PAR ${formatTime(world.level.par)}`, 1030, TOP_BAR_H / 2 + 1);
   ctx.fillStyle = '#f7ecc9';
-  ctx.font = 'bold 26px Verdana, sans-serif';
+  ctx.font = 'bold 27px "Arial Narrow", Arial, sans-serif';
   ctx.fillText(`SCORE ${score}`, VIEW_W - 20, TOP_BAR_H / 2 + 1);
   ctx.textAlign = 'left';
-}
-
-function drawFloor(ctx, world, geo) {
-  const { maze } = world;
-  for (let y = 0; y < maze.h; y++) {
-    for (let x = 0; x < maze.w; x++) {
-      ctx.fillStyle = (x + y) % 2 === 0 ? PALETTE.floor : PALETTE.floorAlt;
-      ctx.fillRect(geo.ox + x * geo.cell, geo.oy + y * geo.cell, geo.cell + 0.5, geo.cell + 0.5);
-      // Deterministic stone speckles.
-      ctx.fillStyle = 'rgba(146,116,66,0.35)';
-      for (let i = 0; i < 2; i++) {
-        const sx = geo.ox + (x + 0.15 + hash2(x, y, i) * 0.7) * geo.cell;
-        const sy = geo.oy + (y + 0.15 + hash2(y, x, i + 5) * 0.7) * geo.cell;
-        ctx.fillRect(sx, sy, Math.max(1.5, geo.cell * 0.05), Math.max(1.5, geo.cell * 0.05));
-      }
-    }
-  }
-  // Start marker: a small inked X where the survey began.
-  const sx = geo.ox + (maze.start.x + 0.5) * geo.cell;
-  const sy = geo.oy + (maze.start.y + 0.5) * geo.cell;
-  const r = geo.cell * 0.22;
-  ctx.strokeStyle = 'rgba(90,64,32,0.8)';
-  ctx.lineWidth = Math.max(2, geo.cell * 0.07);
-  ctx.beginPath();
-  ctx.moveTo(sx - r, sy - r); ctx.lineTo(sx + r, sy + r);
-  ctx.moveTo(sx + r, sy - r); ctx.lineTo(sx - r, sy + r);
-  ctx.stroke();
-}
-
-function drawWalls(ctx, world, geo) {
-  const { maze } = world;
-  const thick = Math.max(5, geo.cell * 0.24);
-  ctx.lineCap = 'round';
-  const strokePass = (colour, width, dy) => {
-    ctx.strokeStyle = colour;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    for (const seg of world.segments) {
-      ctx.moveTo(geo.ox + seg.x1 * geo.cell, geo.oy + seg.y1 * geo.cell + dy);
-      ctx.lineTo(geo.ox + seg.x2 * geo.cell, geo.oy + seg.y2 * geo.cell + dy);
-    }
-    ctx.stroke();
-  };
-  // Soft shadow, stone body, sunlit top edge.
-  strokePass('rgba(40,28,10,0.35)', thick + 3, 3);
-  strokePass(PALETTE.wall, thick, 0);
-  strokePass(PALETTE.wallTop, thick * 0.45, -thick * 0.22);
-
-  // Moss tufts along some wall tops.
-  ctx.fillStyle = PALETTE.moss;
-  for (const seg of world.segments) {
-    if (hash2(seg.cx * 3 + seg.x1, seg.cy * 3 + seg.y1, 9) < 0.62) continue;
-    const t = 0.25 + hash2(seg.cx, seg.cy, 4) * 0.5;
-    const mx = geo.ox + (seg.x1 + (seg.x2 - seg.x1) * t) * geo.cell;
-    const my = geo.oy + (seg.y1 + (seg.y2 - seg.y1) * t) * geo.cell - thick * 0.3;
-    ctx.beginPath();
-    ctx.arc(mx, my, Math.max(2, geo.cell * 0.09), 0, Math.PI * 2);
-    ctx.arc(mx + geo.cell * 0.12, my + 1, Math.max(1.5, geo.cell * 0.06), 0, Math.PI * 2);
-    ctx.fill();
-  }
-  void maze;
 }
 
 function drawChalkMarks(ctx, world, geo) {
   ctx.strokeStyle = 'rgba(255,255,255,0.95)';
   ctx.fillStyle = 'rgba(255,255,255,0.95)';
-  ctx.lineWidth = Math.max(2.5, geo.cell * 0.1);
+  ctx.lineWidth = Math.max(2.5, geo.tile * 0.16);
   ctx.lineCap = 'round';
   for (const mark of world.chalkMarks) {
     const cx = geo.ox + (mark.x + 0.5) * geo.cell;
     const cy = geo.oy + (mark.y + 0.5) * geo.cell;
-    const len = geo.cell * 0.3;
+    const len = geo.tile * 0.42;
     const dx = mark.dx || 1;
     const dy = mark.dy || 0;
     const norm = Math.hypot(dx, dy) || 1;
@@ -201,9 +163,9 @@ function drawPickups(ctx, world, geo, t) {
   for (const pickup of world.pickups) {
     if (pickup.taken) continue;
     const cx = geo.ox + (pickup.x + 0.5) * geo.cell;
-    const bob = Math.sin(t * 3 + pickup.x * 1.7 + pickup.y) * geo.cell * 0.05;
+    const bob = Math.sin(t * 3 + pickup.x * 1.7 + pickup.y) * geo.tile * 0.07;
     const cy = geo.oy + (pickup.y + 0.5) * geo.cell + bob;
-    const s = geo.cell;
+    const s = geo.tile * 1.38;
     // Soft halo so pickups read at thumbnail size.
     const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, s * 0.55);
     halo.addColorStop(0, 'rgba(255,220,130,0.55)');
@@ -263,17 +225,37 @@ function drawGates(ctx, world, geo) {
     const gx = geo.ox + (gate.x + 0.5 + d.dx * 0.5) * geo.cell;
     const gy = geo.oy + (gate.y + 0.5 + d.dy * 0.5) * geo.cell;
     const colour = KEY_COLORS[gate.colourIndex];
-    const s = geo.cell;
+    const s = geo.tile * 1.5; // gate fills its corridor tile, lock oversized
     ctx.save();
     ctx.translate(gx, gy);
-    ctx.scale(1.22, 1.22);
     if (d.dy !== 0) ctx.rotate(Math.PI / 2);
     if (gate.open) {
-      // Swung-open bars tucked against the wall.
-      ctx.globalAlpha = 0.5;
-      ctx.fillStyle = colour;
-      ctx.fillRect(-s * 0.11, -s * 0.58, s * 0.22, s * 0.34);
-      ctx.fillRect(-s * 0.11, s * 0.24, s * 0.22, s * 0.34);
+      // Both leaves swung flat against the corridor walls: still a
+      // full-size coloured gate, just open, with its padlock undone.
+      ctx.fillStyle = 'rgba(30,20,10,0.55)';
+      roundRect(ctx, -s * 0.62, -s * 0.52, s * 1.24, s * 1.04, s * 0.08);
+      ctx.fill();
+      for (const side of [-1, 1]) {
+        const leafX = side < 0 ? -s * 0.62 : s * 0.34;
+        ctx.fillStyle = colour;
+        ctx.fillRect(leafX, -s * 0.52, s * 0.28, s * 1.04);
+        ctx.fillStyle = 'rgba(30,20,10,0.85)';
+        for (const ry of [-0.34, 0, 0.34]) {
+          ctx.fillRect(leafX + s * 0.04, ry * s - s * 0.045, s * 0.2, s * 0.09);
+        }
+      }
+      ctx.strokeStyle = '#fff6dd';
+      ctx.lineWidth = Math.max(3, s * 0.1);
+      ctx.beginPath();
+      ctx.arc(s * 0.14, -s * 0.3, s * 0.16, Math.PI * 0.9, Math.PI * 2.1);
+      ctx.stroke();
+      ctx.fillStyle = '#fff6dd';
+      roundRect(ctx, -s * 0.16, -s * 0.16, s * 0.42, s * 0.36, s * 0.07);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.ink;
+      ctx.beginPath();
+      ctx.arc(s * 0.05, s * 0.0, s * 0.07, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       // Halo so the locked gate pops at thumbnail size.
       const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, s * 1.0);
@@ -284,22 +266,22 @@ function drawGates(ctx, world, geo) {
       // Barred gate sealing the whole corridor: dark backing, thick
       // colour posts and rails, big padlock in the middle.
       ctx.fillStyle = 'rgba(30,20,10,0.92)';
-      roundRect(ctx, -s * 0.27, -s * 0.62, s * 0.54, s * 1.24, s * 0.08);
+      roundRect(ctx, -s * 0.3, -s * 0.52, s * 0.6, s * 1.04, s * 0.08);
       ctx.fill();
       ctx.fillStyle = colour;
-      ctx.fillRect(-s * 0.24, -s * 0.62, s * 0.13, s * 1.24);
-      ctx.fillRect(s * 0.11, -s * 0.62, s * 0.13, s * 1.24);
-      for (const ry of [-0.52, 0, 0.52]) {
-        ctx.fillRect(-s * 0.27, ry * s - s * 0.065, s * 0.54, s * 0.13);
+      ctx.fillRect(-s * 0.27, -s * 0.52, s * 0.15, s * 1.04);
+      ctx.fillRect(s * 0.12, -s * 0.52, s * 0.15, s * 1.04);
+      for (const ry of [-0.42, 0, 0.42]) {
+        ctx.fillRect(-s * 0.3, ry * s - s * 0.065, s * 0.6, s * 0.13);
       }
       // Padlock, oversized so the lock reads at 768px.
       ctx.strokeStyle = '#fff6dd';
-      ctx.lineWidth = Math.max(3.5, s * 0.13);
+      ctx.lineWidth = Math.max(3.5, s * 0.12);
       ctx.beginPath();
-      ctx.arc(0, -s * 0.14, s * 0.2, Math.PI, 0);
+      ctx.arc(0, -s * 0.12, s * 0.18, Math.PI, 0);
       ctx.stroke();
       ctx.fillStyle = '#fff6dd';
-      roundRect(ctx, -s * 0.27, -s * 0.14, s * 0.54, s * 0.44, s * 0.08);
+      roundRect(ctx, -s * 0.24, -s * 0.12, s * 0.48, s * 0.4, s * 0.08);
       ctx.fill();
       ctx.strokeStyle = 'rgba(58,42,18,0.8)';
       ctx.lineWidth = 2;
@@ -314,19 +296,28 @@ function drawGates(ctx, world, geo) {
   }
 }
 
-// The exit: a big coral beacon with a light beam and EXIT label, drawn
-// after the lantern dimming so it is unmissable in every frame.
+// The exit: a big mint beacon with a light beam and EXIT label, drawn
+// after the lantern dimming so it is unmissable in every frame. Mint
+// stands apart from the warm gold family (v11 colour discipline).
 function drawExit(ctx, world, geo, t) {
   const { exit } = world.maze;
+  // Beacon glow stays inside the maze rectangle, never the header.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(geo.tileOx, geo.tileOy, geo.tilesW * geo.tile, geo.tilesH * geo.tile);
+  ctx.clip();
   const cx = geo.ox + (exit.x + 0.5) * geo.cell;
   const cy = geo.oy + (exit.y + 0.5) * geo.cell;
-  const s = geo.cell;
+  const s = geo.tile * 2.0;
   const pulse = 0.5 + 0.5 * Math.sin(t * 2.6);
+  // Mint halo over the darkness, matched to the beam.
+  drawHalo(ctx, cx, cy, geo.cell * 2.1, '82,224,160', 0.46 + pulse * 0.10); // #52E0A0
 
-  // Light beam rising from the beacon.
+  // Light beam rising from the beacon: strong but still a beam,
+  // not a smear (v12 alpha ~0.35 at the base).
   const beam = ctx.createLinearGradient(0, cy - s * 3.4, 0, cy);
-  beam.addColorStop(0, 'rgba(255,120,80,0)');
-  beam.addColorStop(1, `rgba(255,120,80,${0.34 + pulse * 0.14})`);
+  beam.addColorStop(0, 'rgba(82,224,160,0)');
+  beam.addColorStop(1, `rgba(82,224,160,${0.30 + pulse * 0.10})`);
   ctx.fillStyle = beam;
   ctx.beginPath();
   ctx.moveTo(cx - s * 0.16, cy);
@@ -337,13 +328,46 @@ function drawExit(ctx, world, geo, t) {
   ctx.fill();
 
   // Pulsing rings on the floor.
-  ctx.strokeStyle = `rgba(255,90,60,${0.75 - pulse * 0.4})`;
+  ctx.strokeStyle = `rgba(82,224,160,${0.75 - pulse * 0.4})`;
   ctx.lineWidth = Math.max(2.5, s * 0.08);
   ctx.beginPath();
   ctx.arc(cx, cy, s * (0.42 + pulse * 0.22), 0, Math.PI * 2);
   ctx.stroke();
 
-  // Beacon tower: stone base, coral lamp.
+  // Stone archway framing the beacon, with worn steps below.
+  ctx.fillStyle = 'rgba(60,44,30,0.35)';
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + s * (0.4 + i * 0.13), s * (0.42 + i * 0.13), s * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#7a6248';
+  ctx.lineWidth = Math.max(4, s * 0.14);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.44, cy + s * 0.42);
+  ctx.lineTo(cx - s * 0.44, cy - s * 0.3);
+  ctx.quadraticCurveTo(cx, cy - s * 0.78, cx + s * 0.44, cy - s * 0.3);
+  ctx.lineTo(cx + s * 0.44, cy + s * 0.42);
+  ctx.stroke();
+  ctx.strokeStyle = '#a98a5f';
+  ctx.lineWidth = Math.max(2, s * 0.06);
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.44, cy + s * 0.42);
+  ctx.lineTo(cx - s * 0.44, cy - s * 0.3);
+  ctx.quadraticCurveTo(cx, cy - s * 0.78, cx + s * 0.44, cy - s * 0.3);
+  ctx.lineTo(cx + s * 0.44, cy + s * 0.42);
+  ctx.stroke();
+  // Keystone.
+  ctx.fillStyle = PALETTE.mint;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - s * 0.82);
+  ctx.lineTo(cx + s * 0.1, cy - s * 0.62);
+  ctx.lineTo(cx - s * 0.1, cy - s * 0.62);
+  ctx.closePath();
+  ctx.fill();
+
+  // Beacon tower: stone base, mint lamp.
   ctx.fillStyle = '#5a4632';
   ctx.beginPath();
   ctx.moveTo(cx - s * 0.3, cy + s * 0.42);
@@ -353,31 +377,31 @@ function drawExit(ctx, world, geo, t) {
   ctx.closePath();
   ctx.fill();
   const lampGlow = ctx.createRadialGradient(cx, cy - s * 0.28, 0, cx, cy - s * 0.28, s * 0.85);
-  lampGlow.addColorStop(0, 'rgba(255,170,110,0.95)');
-  lampGlow.addColorStop(0.35, 'rgba(255,90,60,0.55)');
-  lampGlow.addColorStop(1, 'rgba(255,90,60,0)');
+  lampGlow.addColorStop(0, 'rgba(234,255,244,0.95)'); // #EAFFF4 white-hot core
+  lampGlow.addColorStop(0.35, 'rgba(82,224,160,0.55)');
+  lampGlow.addColorStop(1, 'rgba(82,224,160,0)');
   ctx.fillStyle = lampGlow;
   ctx.fillRect(cx - s * 0.85, cy - s * 1.13, s * 1.7, s * 1.7);
-  ctx.fillStyle = PALETTE.coral;
+  ctx.fillStyle = PALETTE.mint;
   ctx.beginPath();
   ctx.arc(cx, cy - s * 0.28, s * 0.24, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#ffe9c9';
+  ctx.fillStyle = '#eafff4'; // white-hot core
   ctx.beginPath();
   ctx.arc(cx, cy - s * 0.28, s * 0.12, 0, Math.PI * 2);
   ctx.fill();
 
   // EXIT label pill above the lamp.
-  const labelW = Math.max(52, s * 1.5);
-  const labelH = Math.max(20, s * 0.52);
+  const labelW = Math.max(60, s * 1.5);
+  const labelH = Math.max(23, s * 0.52);
   // The exit sits in the top row, so the label hangs left of the lamp
   // where neither the stage edge nor the beam can clip it.
   const lx = Math.max(STAGE.x + 2, cx - labelW - s * 0.55);
   const ly = cy - s * 0.28 - labelH / 2;
-  ctx.fillStyle = PALETTE.coralDark;
+  ctx.fillStyle = PALETTE.mintDark;
   roundRect(ctx, lx, ly, labelW, labelH, labelH / 2);
   ctx.fill();
-  ctx.strokeStyle = '#ffd9c9';
+  ctx.strokeStyle = PALETTE.mint;
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
@@ -386,20 +410,34 @@ function drawExit(ctx, world, geo, t) {
   ctx.textBaseline = 'middle';
   ctx.fillText('EXIT', lx + labelW / 2, ly + labelH / 2 + 1);
   ctx.textAlign = 'left';
+  ctx.restore();
 }
 
 function drawShade(ctx, shade, geo, t) {
   const cx = geo.ox + shade.x * geo.cell;
   const cy = geo.oy + shade.y * geo.cell;
-  const s = geo.cell;
+  const s = geo.tile * 1.5;
+  // Violet halo: the shade carries its own cold light in the dark.
+  drawHalo(ctx, cx, cy, geo.cell * 1.9, '181,123,255', 0.52);
   const wobble = Math.sin(t * 4 + shade.phase) * s * 0.04;
   // Ground shadow.
   ctx.fillStyle = 'rgba(20,12,30,0.4)';
   ctx.beginPath();
   ctx.ellipse(cx, cy + s * 0.36, s * 0.34, s * 0.12, 0, 0, Math.PI * 2);
   ctx.fill();
+  // Wispy tail trailing behind the body.
+  for (let i = 1; i <= 3; i++) {
+    ctx.fillStyle = `rgba(54,40,84,${0.32 - i * 0.08})`;
+    ctx.beginPath();
+    ctx.ellipse(cx + Math.sin(t * 3 + shade.phase + i) * s * 0.08,
+      cy + s * (0.34 + i * 0.14), s * (0.3 - i * 0.06), s * 0.13, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   // Smoky body with a tattered hem — a clear dark silhouette.
-  ctx.fillStyle = 'rgba(36,27,51,0.94)';
+  const bodyGrad = ctx.createLinearGradient(cx, cy - s * 0.46, cx, cy + s * 0.4);
+  bodyGrad.addColorStop(0, 'rgba(66,50,102,0.96)');
+  bodyGrad.addColorStop(1, 'rgba(30,22,46,0.94)');
+  ctx.fillStyle = bodyGrad;
   ctx.beginPath();
   ctx.moveTo(cx - s * 0.34, cy + s * 0.38 + wobble);
   ctx.quadraticCurveTo(cx - s * 0.42, cy - s * 0.3, cx, cy - s * 0.46);
@@ -433,7 +471,7 @@ function drawPlayer(ctx, world, geo, t) {
   const { player } = world;
   const cx = geo.ox + player.x * geo.cell;
   const cy = geo.oy + player.y * geo.cell;
-  const s = geo.cell;
+  const s = geo.tile * 1.55; // ~1.1 tiles wide, taller than wide, drawn above
   const bob = player.moving ? Math.abs(Math.sin(player.walkPhase)) * s * 0.07 : Math.sin(t * 2) * s * 0.02;
   const blink = player.invulnerable > 0 && Math.floor(t * 12) % 2 === 0;
 
@@ -442,13 +480,13 @@ function drawPlayer(ctx, world, geo, t) {
     const alpha = Math.max(0, point.life) * 0.5;
     ctx.fillStyle = `rgba(255,190,90,${alpha})`;
     ctx.beginPath();
-    ctx.arc(geo.ox + point.x * geo.cell, geo.oy + point.y * geo.cell, s * 0.16, 0, Math.PI * 2);
+    ctx.arc(geo.ox + point.x * geo.cell, geo.oy + point.y * geo.cell, geo.tile * 0.1, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Oil ring: remaining lantern oil as an arc around the cartographer,
   // green to amber to red as it drains.
-  const ringR = s * 0.58;
+  const ringR = geo.tile * 0.54;
   ctx.lineWidth = Math.max(3, s * 0.09);
   ctx.strokeStyle = 'rgba(20,16,8,0.55)';
   ctx.beginPath();
@@ -468,8 +506,12 @@ function drawPlayer(ctx, world, geo, t) {
   ctx.beginPath();
   ctx.ellipse(cx, cy + s * 0.38, s * 0.3, s * 0.11, 0, 0, Math.PI * 2);
   ctx.fill();
-  // Cloak.
-  ctx.fillStyle = PALETTE.cloak;
+  // Cloak with shaded folds and a gilt hem.
+  const cloakGrad = ctx.createLinearGradient(cx - s * 0.3, cy, cx + s * 0.3, cy);
+  cloakGrad.addColorStop(0, '#1d4a73');
+  cloakGrad.addColorStop(0.45, '#35719f');
+  cloakGrad.addColorStop(1, '#1d4a73');
+  ctx.fillStyle = cloakGrad;
   ctx.beginPath();
   ctx.moveTo(cx - s * 0.3, cy + s * 0.4 - bob);
   ctx.quadraticCurveTo(cx - s * 0.36, cy - s * 0.28 - bob, cx, cy - s * 0.42 - bob);
@@ -479,6 +521,17 @@ function drawPlayer(ctx, world, geo, t) {
   ctx.strokeStyle = '#173d5e';
   ctx.lineWidth = 2;
   ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,176,32,0.85)';
+  ctx.lineWidth = Math.max(2, s * 0.05);
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.28, cy + s * 0.36 - bob);
+  ctx.quadraticCurveTo(cx, cy + s * 0.26 - bob, cx + s * 0.28, cy + s * 0.36 - bob);
+  ctx.stroke();
+  // Coral scarf at the throat.
+  ctx.fillStyle = PALETTE.coral;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - s * 0.02 - bob, s * 0.17, s * 0.08, 0, 0, Math.PI * 2);
+  ctx.fill();
   // Face and hood.
   ctx.fillStyle = PALETTE.skin;
   ctx.beginPath();
@@ -505,9 +558,10 @@ function drawPlayer(ctx, world, geo, t) {
   ctx.moveTo(cx - s * 0.2, cy - s * 0.02 - bob);
   ctx.lineTo(cx + s * 0.22, cy + s * 0.3 - bob);
   ctx.stroke();
-  // Lantern held out toward facing.
-  const lx = cx + player.faceX * s * 0.42;
-  const ly = cy + s * 0.08 + player.faceY * s * 0.2 - bob;
+  // Lantern held out toward facing, swinging as they walk.
+  const swing = Math.sin(player.walkPhase * 0.9 + t * 1.4) * s * 0.05;
+  const lx = cx + player.faceX * s * 0.42 + swing;
+  const ly = cy + s * 0.08 + player.faceY * s * 0.2 - bob + Math.abs(swing) * 0.4;
   ctx.strokeStyle = '#5a4632';
   ctx.lineWidth = Math.max(2, s * 0.05);
   ctx.beginPath();
@@ -529,27 +583,78 @@ function drawPlayer(ctx, world, geo, t) {
   ctx.restore();
 }
 
-// Lantern light: warm glow near the player, and beyond it the maze
-// only sinks slightly blue — never dark enough to hide the route.
-function drawLanternLight(ctx, world, geo) {
+// Lantern light (v10): the darkness overlay does the value flip;
+// this adds the warm #FFD9A0 pool at the heart of it. The pool is
+// the brightest thing on stage — light as a gameplay actor.
+function drawLanternLight(ctx, world, geo, t) {
   const { player } = world;
   const cx = geo.ox + player.x * geo.cell;
   const cy = geo.oy + player.y * geo.cell;
-  const radius = lanternRadius(world) * geo.cell;
-
-  const dim = ctx.createRadialGradient(cx, cy, radius * 0.55, cx, cy, radius * 1.9);
-  dim.addColorStop(0, 'rgba(14,30,66,0)');
-  dim.addColorStop(1, 'rgba(14,30,66,0.42)');
-  ctx.fillStyle = dim;
-  ctx.fillRect(STAGE.x, STAGE.y, STAGE.w, STAGE.h);
+  // The flame breathes: a gentle flicker on the glow radius.
+  const flicker = 1 + Math.sin(t * 7.3) * 0.02 + Math.sin(t * 13.1) * 0.012;
+  const radius = lanternRadius(world) * geo.cell * flicker * 1.18;
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-  glow.addColorStop(0, 'rgba(255,190,90,0.42)');
-  glow.addColorStop(0.55, 'rgba(255,160,70,0.18)');
-  glow.addColorStop(1, 'rgba(255,150,60,0)');
+  // White-hot heart, #FFE7AE mid, #B8895A rim (v12: bigger, brighter).
+  glow.addColorStop(0, 'rgba(255,246,214,0.58)');
+  glow.addColorStop(0.35, 'rgba(255,231,174,0.40)');
+  glow.addColorStop(0.65, 'rgba(232,196,128,0.22)');
+  glow.addColorStop(1, 'rgba(184,137,90,0)');
   ctx.fillStyle = glow;
+  ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+  ctx.restore();
+}
+
+// Gold breadcrumb trail along the walked route (world.route): the
+// competitors' strongest depth signal — where you have been, drawn
+// as earned light over the darkness.
+function drawBreadcrumb(ctx, world, geo) {
+  if (!world.route || world.route.length < 2) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const path = () => {
+    ctx.beginPath();
+    world.route.forEach((c, i) => {
+      const px = geo.ox + (c.x + 0.5) * geo.cell;
+      const py = geo.oy + (c.y + 0.5) * geo.cell;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+  };
+  // Soft gold glow under a thick hot core (v12).
+  ctx.strokeStyle = 'rgba(255,194,71,0.22)';
+  ctx.lineWidth = Math.max(6, geo.tile * 0.24);
+  path();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,205,84,0.80)'; // trail gold #FFC247, hotter
+  ctx.lineWidth = Math.max(3.2, geo.tile * 0.13);
+  path();
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,230,160,0.95)';
+  for (let i = 0; i < world.route.length; i += 2) {
+    const c = world.route[i];
+    ctx.beginPath();
+    ctx.arc(geo.ox + (c.x + 0.5) * geo.cell, geo.oy + (c.y + 0.5) * geo.cell,
+      Math.max(2, geo.tile * 0.085), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Semantic halo behind an entity, painted over the darkness so each
+// actor carries its own colour of light: shade violet, ghost pale,
+// gate gold, exit mint.
+function drawHalo(ctx, cx, cy, radius, rgb, alpha = 0.4) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+  halo.addColorStop(0, `rgba(${rgb},${alpha})`);
+  halo.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = halo;
   ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
   ctx.restore();
 }
@@ -573,6 +678,171 @@ function drawMessage(ctx, world) {
   ctx.textAlign = 'left';
 }
 
+// Thread route back to the start, dashed gold over the floor.
+function drawThread(ctx, world, geo) {
+  if (!world.threadPath || world.threadTime <= 0) return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,194,71,0.9)';
+  ctx.lineWidth = Math.max(3, geo.tile * 0.14);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.setLineDash([geo.tile * 0.45, geo.tile * 0.28]);
+  ctx.beginPath();
+  world.threadPath.forEach((c, i) => {
+    const px = geo.ox + (c.x + 0.5) * geo.cell;
+    const py = geo.oy + (c.y + 0.5) * geo.cell;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Honest feature counts, computed from the level table itself.
+export function drawFeatureStrip(ctx) {
+  const cells = LEVELS.reduce((sum, l) => sum + l.w * l.h, 0);
+  const gates = LEVELS.reduce((sum, l) => sum + l.gates, 0);
+  const shades = LEVELS.reduce((sum, l) => sum + l.shades, 0);
+  ctx.fillStyle = '#0d1622';
+  roundRect(ctx, FOOTER.x, FOOTER.y, FOOTER.w, FOOTER.h, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,209,102,0.75)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#ffd98a';
+  ctx.font = 'bold 16px Verdana, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    `${LEVELS.length} charted mazes · ${cells.toLocaleString('en-US')} corridor cells`
+    + ` · ${gates} locked gates · ${shades} shades · 6 route tools · ${LEVELS.length * 3} stars`,
+    FOOTER.x + FOOTER.w / 2, FOOTER.y + FOOTER.h / 2 + 1,
+  );
+  ctx.textAlign = 'left';
+}
+
+// Small dark name tag over an entity, competitor-style: everything
+// on stage is labelled so a thumbnail reader knows what each mark is.
+function drawTag(ctx, text, cx, cy, colour = '#ffd98a') {
+  ctx.font = 'bold 10.5px Verdana, sans-serif';
+  const w = ctx.measureText(text).width + 12;
+  const x = Math.max(STAGE.x + 3, Math.min(STAGE.x + STAGE.w - w - 3, cx - w / 2));
+  const y = Math.max(STAGE.y + 3, cy);
+  ctx.fillStyle = 'rgba(10,17,28,0.86)';
+  roundRect(ctx, x, y, w, 16, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,217,138,0.55)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = colour;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + w / 2, y + 8.5);
+  ctx.textAlign = 'left';
+}
+
+function drawStageTags(ctx, world, geo) {
+  const cellPx = (x, y) => ({
+    px: geo.ox + (x + 0.5) * geo.cell,
+    py: geo.oy + (y + 0.5) * geo.cell,
+  });
+  const start = cellPx(world.maze.start.x, world.maze.start.y);
+  drawTag(ctx, 'START', start.px, start.py - geo.tile * 1.15, '#a8e6a1');
+  for (const pickup of world.pickups) {
+    if (pickup.kind !== 'key' || pickup.taken) continue;
+    const p = cellPx(pickup.x, pickup.y);
+    drawTag(ctx, 'KEY', p.px, p.py - geo.tile * 1.25, '#ffb020');
+  }
+  for (const gate of world.maze.gates) {
+    const d = DIR[gate.dir];
+    const gx = geo.ox + (gate.x + 0.5 + d.dx * 0.5) * geo.cell;
+    const gy = geo.oy + (gate.y + 0.5 + d.dy * 0.5) * geo.cell;
+    drawTag(ctx, gate.open ? 'GATE OPEN' : 'GATE', gx, gy - geo.tile * 1.45,
+      KEY_COLORS[gate.colourIndex]);
+  }
+  for (const shade of world.shades) {
+    const px = geo.ox + shade.x * geo.cell;
+    const py = geo.oy + shade.y * geo.cell;
+    drawTag(ctx, world.freezeTime > 0 ? 'SHADE ❄' : 'SHADE', px, py - geo.tile * 1.35, '#c9a8ff');
+  }
+}
+
+// The ghost rival: a translucent cartographer racing the solution
+// path at par pace, labelled so the race reads at a glance.
+function drawGhost(ctx, world, geo, t) {
+  const ghost = ghostPosition(world);
+  if (!ghost) return;
+  const cx = geo.ox + ghost.x * geo.cell;
+  const cy = geo.oy + ghost.y * geo.cell;
+  const s = geo.tile * 1.5;
+  // Pale slate halo (#9AAFC8) so the rival reads across the dark.
+  drawHalo(ctx, cx, cy, geo.cell * 1.4, '154,175,200', ghost.finished ? 0.14 : 0.28);
+  ctx.save();
+  ctx.globalAlpha = ghost.finished ? 0.32 : 0.58;
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, s * 0.8);
+  glow.addColorStop(0, 'rgba(190,230,255,0.55)');
+  glow.addColorStop(1, 'rgba(190,230,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(cx - s * 0.8, cy - s * 0.8, s * 1.6, s * 1.6);
+  ctx.fillStyle = 'rgba(220,242,255,0.9)';
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.3, cy + s * 0.4);
+  ctx.quadraticCurveTo(cx - s * 0.38, cy - s * 0.3, cx, cy - s * 0.46);
+  ctx.quadraticCurveTo(cx + s * 0.38, cy - s * 0.3, cx + s * 0.3, cy + s * 0.4);
+  for (let i = 3; i >= 0; i--) {
+    ctx.lineTo(cx + (i / 3 - 0.5) * s * 0.55, cy + s * (0.26 + (i % 2) * 0.14));
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(20,50,80,0.9)';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(cx + side * s * 0.1, cy - s * 0.18, Math.max(2, s * 0.045), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  drawTag(ctx, ghost.finished ? 'GHOST ✓' : 'GHOST', cx, cy - s * 0.95, '#bfe9ff');
+  void t;
+}
+
+// Compass tool: a gold arrow from the cartographer toward the exit
+// with the true remaining step count, while the charge lasts.
+function drawCompass(ctx, world, geo) {
+  if (world.compassTime <= 0) return;
+  const { player, maze } = world;
+  const cx = geo.ox + player.x * geo.cell;
+  const cy = geo.oy + player.y * geo.cell;
+  const dx = maze.exit.x + 0.5 - player.x;
+  const dy = maze.exit.y + 0.5 - player.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const arrowLen = geo.cell * 2.1;
+  const tipX = cx + ux * arrowLen;
+  const tipY = cy + uy * arrowLen;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,176,32,0.95)';
+  ctx.fillStyle = 'rgba(255,176,32,0.95)';
+  ctx.lineWidth = Math.max(3.5, geo.tile * 0.16);
+  ctx.lineCap = 'round';
+  ctx.setLineDash([geo.tile * 0.4, geo.tile * 0.22]);
+  ctx.beginPath();
+  ctx.moveTo(cx + ux * geo.tile * 0.8, cy + uy * geo.tile * 0.8);
+  ctx.lineTo(tipX, tipY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(tipX + ux * geo.tile * 0.5, tipY + uy * geo.tile * 0.5);
+  ctx.lineTo(tipX - uy * geo.tile * 0.3, tipY + ux * geo.tile * 0.3);
+  ctx.lineTo(tipX + uy * geo.tile * 0.3, tipY - ux * geo.tile * 0.3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  const hint = exitHint(world);
+  drawTag(ctx, hint.steps === null ? 'EXIT barred' : `EXIT ~${hint.steps} steps`,
+    tipX, tipY - geo.tile * 1.1, '#ffb020');
+}
+
 // Full maze stage. `t` is animation time in seconds (fixed in shots).
 export function drawStage(ctx, world, t) {
   const geo = mazeGeometry(world);
@@ -583,19 +853,50 @@ export function drawStage(ctx, world, t) {
   ctx.save();
   roundRect(ctx, STAGE.x, STAGE.y, STAGE.w, STAGE.h, 8);
   ctx.clip();
-  ctx.fillStyle = '#243447';
-  ctx.fillRect(STAGE.x, STAGE.y, STAGE.w, STAGE.h);
-  drawFloor(ctx, world, geo);
+  drawStageBackdrop(ctx, world);
+  drawArtFloor(ctx, world, geo);
+  drawThread(ctx, world, geo);
   drawChalkMarks(ctx, world, geo);
   drawPickups(ctx, world, geo, t);
-  drawWalls(ctx, world, geo);
+  drawArtWalls(ctx, world, geo);
+  drawProps(ctx, world, geo, t);
   drawGates(ctx, world, geo);
-  drawLanternLight(ctx, world, geo);
-  // Beacon, shades and player stay bright above the dimming.
+  // v10 value flip: darkness over the whole stage, then the things
+  // that earn light back — rims, breadcrumb, lantern pool, halos,
+  // beacon, shades, ghost and player all stay bright above it.
+  drawDarkness(ctx, world, geo, lanternRadius(world));
+  drawWallRims(ctx, world, geo);
+  // Gold halos on locked gates, over the darkness.
+  for (const gate of world.maze.gates) {
+    if (gate.open) continue;
+    const d = DIR[gate.dir];
+    drawHalo(ctx,
+      geo.ox + (gate.x + 0.5 + d.dx * 0.5) * geo.cell,
+      geo.oy + (gate.y + 0.5 + d.dy * 0.5) * geo.cell,
+      geo.cell * 1.6, '255,194,71', 0.55);
+  }
+  drawBreadcrumb(ctx, world, geo);
+  drawLanternLight(ctx, world, geo, t);
   drawExit(ctx, world, geo, t);
   for (const shade of world.shades) drawShade(ctx, shade, geo, t);
+  if (world.freezeTime > 0) {
+    // Ice rings so frozen shades read as held, not merely idle.
+    ctx.strokeStyle = 'rgba(160,225,255,0.9)';
+    ctx.lineWidth = Math.max(2.5, geo.tile * 0.1);
+    for (const shade of world.shades) {
+      ctx.beginPath();
+      ctx.arc(geo.ox + shade.x * geo.cell, geo.oy + shade.y * geo.cell,
+        geo.tile * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  drawGhost(ctx, world, geo, t);
   drawPlayer(ctx, world, geo, t);
+  drawCompass(ctx, world, geo);
+  drawStageTags(ctx, world, geo);
+  drawAtmosphere(ctx, world, t);
   ctx.restore();
+  drawFrameCorners(ctx);
   drawMessage(ctx, world);
   return geo;
 }

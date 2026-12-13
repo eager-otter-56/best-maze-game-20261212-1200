@@ -4,8 +4,8 @@
 // consistent mid-run moment, so every number on screen agrees with
 // the maze, the atlas ink and the score formula.
 
-import { DIR, cellIndex, neighbours, shortestPath } from './maze.js';
-import { createWorld } from './world.js';
+import { cellIndex, neighbours, shortestPath } from './maze.js';
+import { createWorld, useThread } from './world.js';
 
 // Solution path with gates treated as passable (the staged runs hold
 // or have used their keys).
@@ -96,23 +96,26 @@ function shotCover() {
   const path = solutionPath(world);
   const gate = world.maze.gates[0];
   const gateAt = path.findIndex((c) => c.x === gate.x && c.y === gate.y);
-  const at = Math.max(2, gateAt); // standing at the gate threshold
+  const at = Math.max(2, gateAt - 1); // a full cell short of the gate
   placePlayer(world, path[at], path[at + 1]);
-  // Step back so the whole barred gate and padlock clear the hood.
-  world.player.x -= DIR[gate.dir].dx * 0.45;
-  world.player.y -= DIR[gate.dir].dy * 0.45;
   takePickup(world, 'key', gate.colourIndex);
   world.keysHeld = [gate.colourIndex];
   world.time = 107;      // 01:47
   world.steps = 132;
   world.oil = 64;
   world.chalk = 4;
+  world.wrongTurns = 3;
+  world.flares = 2;
+  world.threads = 2;
+  world.compasses = 1;
+  world.freezes = 2;
   inkAtlas(world, path, at, 62);
   world.route = path.slice(0, at + 1);
   if (world.shades[0]) placeShade(world, world.shades[0], 4.2, 6.5);
   world.message = 'Brass key in hand — the gate is just ahead!';
   world.messageTime = 3;
-  return { world, screen: 'play' };
+  // Banked score from levels 1-2, so the header reads cumulative.
+  return { world, screen: 'play', banked: 3800, campaignStars: [3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
 }
 
 // Shot 2: level 1, early survey, chalk arrows marking the way back.
@@ -125,6 +128,11 @@ function shotStart() {
   world.steps = 46;
   world.oil = 47;
   world.chalk = 3;
+  world.wrongTurns = 1;
+  world.flares = 2;
+  world.threads = 2;
+  world.compasses = 2;
+  world.freezes = 2;
   inkAtlas(world, path, at, 27);
   world.route = path.slice(0, at + 1);
   for (const back of [Math.round(at * 0.35), Math.round(at * 0.7)]) {
@@ -135,38 +143,46 @@ function shotStart() {
       dx: Math.sign(next.x - cell.x), dy: Math.sign(next.y - cell.y),
     });
   }
+  useThread(world); // dashed route back, threads 2 -> 1
+  world.message = '';
+  world.messageTime = 0;
   return {
     world,
     screen: 'play',
-    hint: 'WASD / arrows to move — follow the coral EXIT beacon!',
+    banked: 0,
+    campaignStars: new Array(12).fill(0),
+    hint: 'WASD / arrows to move — follow the mint EXIT beacon!',
   };
 }
 
-// Shot 3: level 4 late run, both gates open, oil nearly gone, two
-// shades hunting, dash streak behind the cartographer.
+// Shot 3: level 4 late run, first gate open behind, second key in
+// hand with its closed gate in frame, oil nearly gone, two shades.
 function shotLate() {
   const world = createWorld(3);
   const path = solutionPath(world);
-  const at = Math.min(path.length - 3, Math.round(path.length * 0.8));
+  const lastGate = world.maze.gates[world.maze.gates.length - 1];
+  const gateAt = path.findIndex((c) => c.x === lastGate.x && c.y === lastGate.y);
+  const at = Math.max(2, gateAt - 3); // clear of the last gate, in frame
   placePlayer(world, path[at], path[at + 1]);
   for (const gate of world.maze.gates) {
-    gate.open = true;
+    gate.open = gate !== lastGate;
     takePickup(world, 'key', gate.colourIndex);
   }
-  world.keysHeld = [];
+  world.keysHeld = [lastGate.colourIndex];
   world.time = 192;      // 03:12
   world.steps = 286;
   world.oil = 31;
   world.chalk = 2;
+  world.wrongTurns = 7;
+  world.flares = 1;
+  world.threads = 1;
+  world.compasses = 1;
+  world.compassTime = 6;   // compass arrow up, pointing at the exit
+  world.freezes = 1;
+  world.freezeTime = 4;    // shades held in ice rings
   world.dashing = true;
   inkAtlas(world, path, at, 81);
   world.route = path.slice(0, at + 1);
-  // Second shade joins the hunt for the late-game squeeze.
-  if (world.shades.length < 2) {
-    world.shades.push({
-      x: 0, y: 0, targetX: 0, targetY: 0, repath: 0, stun: 0, phase: 2.4,
-    });
-  }
   placeShade(world, world.shades[0], 3.4, 5.2);
   placeShade(world, world.shades[1], 5.5, 8);
   // Dash streak along the last few path cells.
@@ -179,9 +195,9 @@ function shotLate() {
       life: 0.45 - i * 0.045,
     });
   }
-  world.message = 'Oil running low — dash for the beacon!';
+  world.message = 'Oil low — second key in hand, one gate to go!';
   world.messageTime = 3;
-  return { world, screen: 'play' };
+  return { world, screen: 'play', banked: 6150, campaignStars: [3, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
 }
 
 // Shot 4: level 4 clear — cartographer standing on the exit, compact
@@ -198,14 +214,19 @@ function shotClear() {
   world.player.faceY = 0.7;
   world.player.moving = false;
   world.cleared = true;
-  world.time = 238;      // 03:58 against par 04:30
-  world.steps = 341;
-  world.oil = 24;
+  world.time = 216;      // 03:36 against par 04:30
+  world.steps = 310;
+  world.oil = 28;
   world.chalk = 2;
-  inkAtlas(world, path, path.length - 1, 92);
+  world.wrongTurns = 8;
+  world.flares = 1;
+  world.threads = 1;
+  world.compasses = 1;
+  world.freezes = 1;
+  inkAtlas(world, path, path.length - 1, 96);
   world.route = path.slice();
   if (world.shades[0]) placeShade(world, world.shades[0], 6, 9);
-  return { world, screen: 'clear' };
+  return { world, screen: 'clear', banked: 6200, campaignStars: [3, 2, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0] };
 }
 
 const SHOTS = { 1: shotCover, 2: shotStart, 3: shotLate, 4: shotClear };

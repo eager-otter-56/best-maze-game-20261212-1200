@@ -3,11 +3,16 @@
 // triggers. A ?shot=1..4 parameter stages a deterministic screenshot
 // state instead of starting live play.
 
-import { STAGE, VIEW_H, VIEW_W } from './config.js';
+import { LEVELS, STAGE, VIEW_H, VIEW_W } from './config.js';
 import { createInput } from './input.js';
 import { sounds } from './audio.js';
-import { createWorld, dropChalk, planWalk, scoreBreakdown, updateWorld } from './world.js';
-import { drawBackdrop, drawStage, drawTopBar, mazeGeometry } from './render.js';
+import {
+  createWorld, dropChalk, planWalk, scoreBreakdown, starsFor, updateWorld,
+  useCompass, useFlare, useFreeze, useThread,
+} from './world.js';
+import {
+  drawBackdrop, drawFeatureStrip, drawStage, drawTopBar, mazeGeometry,
+} from './render.js';
 import { drawPanel } from './atlas.js';
 import {
   NEXT_BUTTON, REPLAY_BUTTON, drawClear, drawPause, drawTitle,
@@ -29,15 +34,18 @@ const game = {
   world: staged ? staged.world : createWorld(0),
   hint: staged ? staged.hint || '' : '',
   hintTime: staged && staged.hint ? 999 : 0,
-  totalScore: 0,
+  totalScore: staged ? staged.banked || 0 : 0,
   finishedLevels: new Set(),
+  campaignStars: staged && staged.campaignStars
+    ? staged.campaignStars.slice()
+    : new Array(LEVELS.length).fill(0),
 };
 
 function startLevel(levelIndex) {
   game.world = createWorld(levelIndex);
   game.screen = 'play';
   game.hint = levelIndex === 0
-    ? 'WASD / arrows to move — follow the coral EXIT beacon!'
+    ? 'WASD / arrows to move — follow the mint EXIT beacon!'
     : '';
   game.hintTime = 6;
 }
@@ -51,6 +59,16 @@ function handleEvents() {
       if (event === 'pause') game.screen = 'pause';
       else if (event === 'restart') startLevel(game.world.levelIndex);
       else if (event === 'chalk' && dropChalk(game.world)) sounds.chalk();
+      else if (event === 'flare' && useFlare(game.world)) sounds.oil();
+      else if (event === 'thread' && useThread(game.world)) sounds.click();
+      else if (event === 'compass' && useCompass(game.world)) sounds.click();
+      else if (event === 'freeze' && useFreeze(game.world)) sounds.chalk();
+      // Numbered route tools: 1 chalk, 2 flare, 3 thread, 4 compass, 5 freeze.
+      else if (event === 'level:0' && dropChalk(game.world)) sounds.chalk();
+      else if (event === 'level:1' && useFlare(game.world)) sounds.oil();
+      else if (event === 'level:2' && useThread(game.world)) sounds.click();
+      else if (event === 'level:3' && useCompass(game.world)) sounds.click();
+      else if (event === 'level:4' && useFreeze(game.world)) sounds.chalk();
     } else if (game.screen === 'pause') {
       if (event === 'pause' || event === 'confirm') game.screen = 'play';
       else if (event === 'restart') startLevel(game.world.levelIndex);
@@ -63,7 +81,7 @@ function handleEvents() {
 
 function advance() {
   const next = game.world.levelIndex + 1;
-  if (next >= 5) {
+  if (next >= LEVELS.length) {
     game.screen = 'title';
     game.world = createWorld(0);
   } else {
@@ -84,10 +102,13 @@ function handleClicks() {
       if (click.button === 2) {
         if (dropChalk(game.world)) sounds.chalk();
       } else if (click.button === 0) {
-        // Click charted floor to walk there along the atlas.
+        // Click charted floor to walk there along the atlas. The
+        // stage is a tile grid; a corridor tile maps to its cell.
         const geo = mazeGeometry(game.world);
-        const cellX = Math.floor((click.x - geo.ox) / geo.cell);
-        const cellY = Math.floor((click.y - geo.oy) / geo.cell);
+        const tileX = Math.floor((click.x - geo.tileOx) / geo.tile);
+        const tileY = Math.floor((click.y - geo.tileOy) / geo.tile);
+        const cellX = Math.round((tileX - 1) / 2);
+        const cellY = Math.round((tileY - 1) / 2);
         if (cellX >= 0 && cellY >= 0 && cellX < game.world.maze.w && cellY < game.world.maze.h) {
           if (planWalk(game.world, cellX, cellY)) sounds.click();
         }
@@ -132,6 +153,8 @@ function frame(now) {
           if (!game.finishedLevels.has(game.world.levelIndex)) {
             game.finishedLevels.add(game.world.levelIndex);
             game.totalScore += scoreBreakdown(game.world).total;
+            game.campaignStars[game.world.levelIndex] = Math.max(
+              game.campaignStars[game.world.levelIndex], starsFor(game.world));
           }
         }
       }
@@ -145,13 +168,14 @@ function frame(now) {
     : game.totalScore + scoreBreakdown(game.world).total;
   drawTopBar(ctx, game.world, liveScore);
   drawStage(ctx, game.world, t);
-  drawPanel(ctx, game.world);
+  drawFeatureStrip(ctx);
+  drawPanel(ctx, game.world, game.campaignStars);
   if (game.hint && game.hintTime > 0 && game.screen === 'play') {
     drawTutorialHint(ctx, game.hint);
   }
-  if (game.screen === 'title') drawTitle(ctx, t);
+  if (game.screen === 'title') drawTitle(ctx, t, game.campaignStars);
   else if (game.screen === 'pause') drawPause(ctx);
-  else if (game.screen === 'clear') drawClear(ctx, game.world, game.world.levelIndex === 4);
+  else if (game.screen === 'clear') drawClear(ctx, game.world, game.world.levelIndex === LEVELS.length - 1, liveScore);
   void STAGE;
 
   if (!staged) requestAnimationFrame(frame);

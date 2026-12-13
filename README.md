@@ -5,7 +5,7 @@
 # Lantern Atlas
 
 A maze game about charting the dusk. You are a cartographer with a
-lantern, surveying five seeded stone mazes. Every corridor you walk is
+lantern, surveying twelve seeded campaign mazes. Every corridor you walk is
 inked into the parchment atlas on the right of the screen, so the map
 fills in as you go. The way out is a coral beacon you can always see —
 reaching it is the hard part: keys hide in dead ends and open their
@@ -23,16 +23,18 @@ wrong turn costs more than pride.
 ## How to play
 
 Open `game/index.html` in a desktop browser — no build step, no
-network. Pick a level on the title screen (or press 1–5).
+network. Pick any of the 12 levels on the title screen.
 
 - **WASD / arrow keys** — move (continuous, slides along walls)
 - **Shift** — dash, at extra oil cost
 - **Mouse click** on charted floor — walk there along your atlas
-- **C / right-click** — drop a chalk arrow (limited supply)
+- **1–5** — chalk / flare / thread / compass / freeze (limited charges; C/F/T/N/X also work)
+- **Right-click** — drop a chalk arrow
 - **P / Esc** — pause · **R** — restart the level
 
-Levels grow from 13×9 to 29×17, gain a second locked gate, then
-shades. Oil flasks and chalk refills hide in dead ends alongside the
+Levels grow from 13×9 to 39×23 (6,290 corridor cells, 20 locked gates,
+29 shades, 36 stars in all), gain a second locked gate, then shades
+and the ghost. Oil flasks and chalk refills hide in dead ends alongside the
 keys. An empty lantern never kills you — the light shrinks to a stub
 and you slow down, which is punishment enough with shades about.
 

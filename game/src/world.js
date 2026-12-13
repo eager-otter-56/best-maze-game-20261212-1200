@@ -75,6 +75,24 @@ export function createWorld(levelIndex) {
     route: [{ x: maze.start.x, y: maze.start.y }], // cells walked, drawn on the atlas
     keysHeld: [],            // colour indices of keys in hand
     chalk: TUNING.chalkStart,
+    flares: TUNING.flareStart,
+    flareTime: 0,            // seconds of flare-brightened lantern left
+    threads: TUNING.threadStart,
+    threadTime: 0,           // seconds the thread route stays drawn
+    threadPath: null,        // cells from player back to the start
+    compasses: TUNING.compassStart,
+    compassTime: 0,          // seconds the exit arrow stays drawn
+    freezes: TUNING.freezeStart,
+    freezeTime: 0,           // seconds shades stay frozen
+    // Ghost rival (level 3+): walks the true solution path, gates
+    // treated as passable, arriving exactly at par time.
+    ghostPath: levelIndex >= 2
+      ? shortestPath(maze, maze.start.x, maze.start.y, maze.exit.x, maze.exit.y)
+      : null,
+    wrongTurns: 0,           // dead ends entered; each costs oil
+    deadEndCell: -1,         // dead end currently occupied, if any
+    // Par steps for a thorough charting run, scaled to maze size.
+    parSteps: Math.round(level.w * level.h * 0.85),
     oil: TUNING.oilStart,
     time: 0,
     steps: 0,
@@ -102,7 +120,37 @@ export function exploredPercent(world) {
 
 export function lanternRadius(world) {
   const t = Math.max(0, Math.min(1, world.oil / 100));
-  return TUNING.lanternMin + (TUNING.lanternMax - TUNING.lanternMin) * t;
+  const base = TUNING.lanternMin + (TUNING.lanternMax - TUNING.lanternMin) * t;
+  return world.flareTime > 0 ? base + 1.2 : base;
+}
+
+// Compass point of the exit from the player, for the panel hint.
+const COMPASS = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+export function exitHint(world) {
+  const { maze } = world;
+  const from = playerCell(world);
+  // Gates block unless open or their key is in hand; if the way is
+  // barred, the honest hint routes via the key that opens it.
+  const blocked = new Set(maze.gates
+    .filter((g) => !g.open && !world.keysHeld.includes(g.colourIndex))
+    .map((g) => g.edge));
+  let path = shortestPath(maze, from.x, from.y, maze.exit.x, maze.exit.y, blocked);
+  let viaKey = false;
+  if (!path) {
+    const gate = maze.gates.find((g) => !g.open && !world.keysHeld.includes(g.colourIndex));
+    if (gate) {
+      path = shortestPath(maze, from.x, from.y, gate.keyX, gate.keyY, blocked);
+      viaKey = true;
+    }
+  }
+  const dx = maze.exit.x - from.x;
+  const dy = maze.exit.y - from.y;
+  const octant = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+  return {
+    steps: path ? path.length - 1 : null,
+    direction: COMPASS[((octant % 8) + 8) % 8],
+    viaKey,
+  };
 }
 
 function markExplored(world) {
@@ -134,8 +182,11 @@ export function scoreBreakdown(world) {
   const oilBonus = Math.round(world.oil) * 8;
   const timePenalty = Math.round(world.time) * 4;
   const stepPenalty = world.steps * 2;
-  const total = Math.max(100, base + exploreBonus + oilBonus - timePenalty - stepPenalty);
-  return { base, exploreBonus, oilBonus, timePenalty, stepPenalty, total };
+  const wrongPenalty = (world.wrongTurns || 0) * 25;
+  const total = Math.max(
+    100, base + exploreBonus + oilBonus - timePenalty - stepPenalty - wrongPenalty,
+  );
+  return { base, exploreBonus, oilBonus, timePenalty, stepPenalty, wrongPenalty, total };
 }
 
 export function starsFor(world) {
@@ -219,7 +270,104 @@ export function dropChalk(world) {
   return true;
 }
 
+// Route tool 2: a flare inks the atlas in a radius through walls and
+// makes the lantern burn brighter for a few seconds.
+export function useFlare(world) {
+  if (world.flares <= 0) {
+    say(world, 'Out of flares!');
+    return false;
+  }
+  world.flares--;
+  world.flareTime = TUNING.flareSeconds;
+  const { maze, player } = world;
+  const r = TUNING.flareRadius;
+  for (let y = Math.max(0, Math.floor(player.y - r)); y <= Math.min(maze.h - 1, Math.floor(player.y + r)); y++) {
+    for (let x = Math.max(0, Math.floor(player.x - r)); x <= Math.min(maze.w - 1, Math.floor(player.x + r)); x++) {
+      const dx = x + 0.5 - player.x;
+      const dy = y + 0.5 - player.y;
+      if (dx * dx + dy * dy <= r * r) world.explored.add(cellIndex(maze, x, y));
+    }
+  }
+  say(world, 'Flare lit — the atlas inks around you!');
+  return true;
+}
+
+// Route tool 3: thread unspools the shortest way back to the start,
+// drawn on maze and atlas until it fades.
+export function useThread(world) {
+  if (world.threads <= 0) {
+    say(world, 'Out of thread!');
+    return false;
+  }
+  const from = playerCell(world);
+  const path = shortestPath(
+    world.maze, from.x, from.y, world.maze.start.x, world.maze.start.y,
+    closedGateEdges(world),
+  ) || shortestPath(world.maze, from.x, from.y, world.maze.start.x, world.maze.start.y);
+  if (!path || path.length < 2) {
+    say(world, 'You are already at the start.');
+    return false;
+  }
+  world.threads--;
+  world.threadPath = path;
+  world.threadTime = TUNING.threadSeconds;
+  say(world, `Thread laid — ${path.length - 1} steps back to the start.`);
+  return true;
+}
+
+// Ghost position in cell coordinates at the current run time, or
+// null on levels without a ghost. Progress is linear in time: the
+// ghost reaches the exit exactly when the clock hits par.
+export function ghostPosition(world) {
+  if (!world.ghostPath || world.ghostPath.length < 2) return null;
+  const frac = Math.max(0, Math.min(1, world.time / world.level.par));
+  const along = frac * (world.ghostPath.length - 1);
+  const i = Math.min(world.ghostPath.length - 2, Math.floor(along));
+  const f = along - i;
+  const a = world.ghostPath[i];
+  const b = world.ghostPath[i + 1];
+  return {
+    x: a.x + 0.5 + (b.x - a.x) * f,
+    y: a.y + 0.5 + (b.y - a.y) * f,
+    finished: frac >= 1,
+  };
+}
+
+// Route tool 4: the compass needle swings to the exit and holds an
+// arrow plus true step distance over the maze for a few seconds.
+export function useCompass(world) {
+  if (world.compasses <= 0) {
+    say(world, 'Out of compass charges!');
+    return false;
+  }
+  world.compasses--;
+  world.compassTime = TUNING.compassSeconds;
+  const hint = exitHint(world);
+  say(world, hint.steps === null
+    ? `Compass: exit ${hint.direction}, way barred by a gate.`
+    : `Compass: exit ${hint.direction}, ~${hint.steps} steps${hint.viaKey ? ' via the key' : ''}.`);
+  return true;
+}
+
+// Route tool 5: freeze stops every shade where it stands — no
+// hunting, no touch — while the cartographer keeps moving.
+export function useFreeze(world) {
+  if (world.freezes <= 0) {
+    say(world, 'Out of freeze charges!');
+    return false;
+  }
+  if (!world.shades.length) {
+    say(world, 'No shades here to freeze.');
+    return false;
+  }
+  world.freezes--;
+  world.freezeTime = TUNING.freezeSeconds;
+  say(world, `Freeze! Shades held for ${TUNING.freezeSeconds}s.`);
+  return true;
+}
+
 function updateShade(world, shade, dt, events) {
+  if (world.freezeTime > 0) return; // frozen solid, touch included
   if (shade.stun > 0) {
     shade.stun -= dt;
     return;
@@ -286,6 +434,10 @@ export function updateWorld(world, dt, input) {
   if (world.cleared) return events;
   world.time += dt;
   if (world.messageTime > 0) world.messageTime -= dt;
+  if (world.flareTime > 0) world.flareTime -= dt;
+  if (world.threadTime > 0) world.threadTime -= dt;
+  if (world.compassTime > 0) world.compassTime -= dt;
+  if (world.freezeTime > 0) world.freezeTime -= dt;
   const { player } = world;
   if (player.invulnerable > 0) player.invulnerable -= dt;
 
@@ -348,6 +500,21 @@ export function updateWorld(world, dt, input) {
     world.lastCell = cellIdx;
     world.route.push({ x: cell.x, y: cell.y });
     if (world.steps % 2 === 0) events.push('step');
+    // Wrong turns: entering a dead end (start, exit and key cells
+    // excused) counts once per visit and burns a little oil.
+    const isDeadEnd = neighbours(world.maze, cell.x, cell.y).length === 1
+      && !(cell.x === world.maze.start.x && cell.y === world.maze.start.y)
+      && !(cell.x === world.maze.exit.x && cell.y === world.maze.exit.y)
+      && !world.pickups.some((p) => p.kind === 'key' && p.x === cell.x && p.y === cell.y);
+    if (isDeadEnd && world.deadEndCell !== cellIdx) {
+      world.deadEndCell = cellIdx;
+      world.wrongTurns++;
+      world.oil = Math.max(0, world.oil - TUNING.wrongTurnOil);
+      say(world, `Dead end — wrong turn ${world.wrongTurns} · −${TUNING.wrongTurnOil} oil`);
+      events.push('wrong-turn');
+    } else if (!isDeadEnd) {
+      world.deadEndCell = -1;
+    }
   }
   markExplored(world);
 

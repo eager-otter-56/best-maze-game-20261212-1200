@@ -20,12 +20,16 @@ export function createInput(canvas) {
     if (event.repeat) return;
     held.add(event.code);
     if (event.code === 'KeyC') queue.push('chalk');
+    if (event.code === 'KeyF') queue.push('flare');
+    if (event.code === 'KeyT') queue.push('thread');
+    if (event.code === 'KeyN') queue.push('compass');
+    if (event.code === 'KeyX') queue.push('freeze');
     if (event.code === 'KeyP' || event.code === 'Escape') queue.push('pause');
     if (event.code === 'KeyR') queue.push('restart');
     if (event.code === 'Enter' || event.code === 'Space') queue.push('confirm');
     if (event.code.startsWith('Digit')) {
       const n = Number(event.code.slice(5));
-      if (n >= 1 && n <= 5) queue.push(`level:${n - 1}`);
+      if (n >= 1 && n <= 9) queue.push(`level:${n - 1}`);
     }
   });
   window.addEventListener('keyup', (event) => held.delete(event.code));

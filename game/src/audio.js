@@ -1,6 +1,6 @@
 // WebAudio synthesis: every sound is generated, no audio files.
-// Short oscillator blips for steps, pickups, relays, the probe sweep
-// and the clear fanfare, plus a static burst when static drains you.
+// Short oscillator blips for footsteps, pickups, gates and the clear
+// fanfare, plus a low thud when a shade snuffs the lantern.
 
 let context = null;
 
@@ -60,9 +60,5 @@ export const sounds = {
   },
   click() {
     tone(660, 0.05, { type: 'triangle', gain: 0.06 });
-  },
-  probe() {
-    tone(320, 0.5, { type: 'sine', gain: 0.1, slideTo: 1440 });
-    tone(1440, 0.22, { type: 'sine', gain: 0.05, slideTo: 720, delay: 0.42 });
   },
 };

@@ -1,13 +1,12 @@
 // Keyboard and mouse input. Movement keys feed a continuous vector so
-// the chip slides along traces; discrete actions (probe, mark, pause,
-// restart, board choice) are queued as named events for main.js, and
-// mouse clicks/hover are reported in canvas pixels for hit-testing.
+// the cartographer slides along walls; discrete actions (chalk, pause,
+// restart, level choice) are queued as named events for main.js, and
+// mouse clicks are reported in canvas pixels for hit-testing there.
 
 export function createInput(canvas) {
   const held = new Set();
   const queue = [];
   const clicks = [];
-  const mouse = { x: -1, y: -1, inside: false };
 
   const MOVE_KEYS = {
     KeyW: [0, -1], ArrowUp: [0, -1],
@@ -23,8 +22,7 @@ export function createInput(canvas) {
     if (event.code === 'KeyC') queue.push('chalk');
     if (event.code === 'KeyP' || event.code === 'Escape') queue.push('pause');
     if (event.code === 'KeyR') queue.push('restart');
-    if (event.code === 'Enter') queue.push('confirm');
-    if (event.code === 'Space') queue.push('probe');
+    if (event.code === 'Enter' || event.code === 'Space') queue.push('confirm');
     if (event.code.startsWith('Digit')) {
       const n = Number(event.code.slice(5));
       if (n >= 1 && n <= 5) queue.push(`level:${n - 1}`);
@@ -44,13 +42,6 @@ export function createInput(canvas) {
     const point = toCanvas(event);
     clicks.push({ ...point, button: event.button });
   });
-  canvas.addEventListener('mousemove', (event) => {
-    const point = toCanvas(event);
-    mouse.x = point.x;
-    mouse.y = point.y;
-    mouse.inside = true;
-  });
-  canvas.addEventListener('mouseleave', () => { mouse.inside = false; });
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
   return {
@@ -77,6 +68,5 @@ export function createInput(canvas) {
     drainClicks() {
       return clicks.splice(0, clicks.length);
     },
-    mouse,
   };
 }

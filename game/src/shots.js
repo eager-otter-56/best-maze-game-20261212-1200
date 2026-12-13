@@ -1,13 +1,11 @@
 // Deterministic staged states for the four screenshots (?shot=1..4).
-// Each shot builds a real world through createWorld, then routes the
-// chip along the true solution path and sets the counters to a
+// Each shot builds a real world through createWorld, then walks the
+// cartographer along the true solution path and sets the counters to a
 // consistent mid-run moment, so every number on screen agrees with
-// the maze, the schematic ink and the score formula. Charge reads
-// 64 -> 47 -> 31 -> 24 across the sheet: it only ever drains.
+// the maze, the atlas ink and the score formula.
 
 import { DIR, cellIndex, neighbours, shortestPath } from './maze.js';
 import { createWorld } from './world.js';
-import { fireProbe } from './probe.js';
 
 // Solution path with gates treated as passable (the staged runs hold
 // or have used their keys).
@@ -31,9 +29,8 @@ function placePlayer(world, cell, faceToward) {
   world.lastCell = cellIndex(world.maze, cell.x, cell.y);
 }
 
-// Ink the schematic along the travelled route: cells nearest the path
-// up to `upto` first, until exactly `percent` of the board is mapped.
-// The walked trail is recorded too, for the cyan thread on the map.
+// Ink the atlas along the travelled route: cells nearest the path up
+// to `upto` first, until exactly `percent` of the maze is charted.
 function inkAtlas(world, path, upto, percent) {
   const { maze } = world;
   const total = maze.w * maze.h;
@@ -52,8 +49,7 @@ function inkAtlas(world, path, upto, percent) {
   }
   scored.sort((a, b) => a.d - b.d);
   world.explored = new Set(scored.slice(0, target).map((s) => s.index));
-  world.routeTrail = route.map((c) => ({ x: c.x, y: c.y }));
-  // The chip's own cell is always mapped.
+  // The cartographer's own cell is always charted.
   const pc = { x: Math.floor(world.player.x), y: Math.floor(world.player.y) };
   world.explored.add(cellIndex(maze, pc.x, pc.y));
 }
@@ -66,8 +62,8 @@ function takePickup(world, kind, colourIndex = null) {
   return pickup;
 }
 
-// Park static on a corridor cell a few cells from the player, clear
-// of the signal glow, where its glitch silhouette reads as danger.
+// Park a shade on a corridor cell a few cells from the player, clear
+// of the lantern glow, where its silhouette and eyes read as danger.
 function placeShade(world, shade, minDist, maxDist) {
   const { maze, player } = world;
   let best = null;
@@ -93,16 +89,18 @@ function placeShade(world, shade, minDist, maxDist) {
   }
 }
 
-// Shot 1 (cover): board 3 mid-run, gold fuse in hand, dashed route
-// preview running to the locked relay just ahead, silkscreen trail
-// behind, static 3-4 cells off, red exit LED lit. No probe ring here.
+// Shot 1 (cover): level 3 mid-run, brass key in hand, its gate just
+// ahead, a shade closing in beyond the lantern glow, exit beacon lit.
 function shotCover() {
   const world = createWorld(2);
   const path = solutionPath(world);
   const gate = world.maze.gates[0];
   const gateAt = path.findIndex((c) => c.x === gate.x && c.y === gate.y);
-  const at = Math.max(2, gateAt - 4); // four cells short of the relay
+  const at = Math.max(2, gateAt); // standing at the gate threshold
   placePlayer(world, path[at], path[at + 1]);
+  // Step back so the whole barred gate and padlock clear the hood.
+  world.player.x -= DIR[gate.dir].dx * 0.45;
+  world.player.y -= DIR[gate.dir].dy * 0.45;
   takePickup(world, 'key', gate.colourIndex);
   world.keysHeld = [gate.colourIndex];
   world.time = 107;      // 01:47
@@ -110,34 +108,25 @@ function shotCover() {
   world.oil = 64;
   world.chalk = 4;
   inkAtlas(world, path, at, 62);
-  // The real hover/click route preview, aimed through the relay.
-  world.routePreview = path.slice(at, Math.min(path.length, gateAt + 3));
-  // Silkscreen arrows left along the way in.
-  for (const back of [Math.round(at * 0.45), Math.round(at * 0.75)]) {
-    const cell = path[back];
-    const next = path[Math.min(path.length - 1, back + 1)];
-    world.chalkMarks.push({
-      x: cell.x, y: cell.y,
-      dx: Math.sign(next.x - cell.x), dy: Math.sign(next.y - cell.y),
-    });
-  }
-  if (world.shades[0]) placeShade(world, world.shades[0], 3.2, 4.4);
-  world.message = 'Fuse in hand — the relay is ahead!';
+  world.route = path.slice(0, at + 1);
+  if (world.shades[0]) placeShade(world, world.shades[0], 4.2, 6.5);
+  world.message = 'Brass key in hand — the gate is just ahead!';
   world.messageTime = 3;
   return { world, screen: 'play' };
 }
 
-// Shot 2: board 1, probe mid-pulse — the cyan ring expanding, a fresh
-// schematic patch inked through walls, charge just spent 59 -> 47.
+// Shot 2: level 1, early survey, chalk arrows marking the way back.
 function shotStart() {
   const world = createWorld(0);
   const path = solutionPath(world);
-  const at = Math.min(path.length - 2, Math.round(path.length * 0.34));
+  const at = Math.min(path.length - 2, Math.round(path.length * 0.42));
   placePlayer(world, path[at], path[at + 1]);
   world.time = 41;       // 00:41
-  world.steps = 47;
+  world.steps = 46;
+  world.oil = 47;
   world.chalk = 3;
-  inkAtlas(world, path, at, 19);
+  inkAtlas(world, path, at, 27);
+  world.route = path.slice(0, at + 1);
   for (const back of [Math.round(at * 0.35), Math.round(at * 0.7)]) {
     const cell = path[back];
     const next = path[Math.min(path.length - 1, back + 1)];
@@ -146,17 +135,15 @@ function shotStart() {
       dx: Math.sign(next.x - cell.x), dy: Math.sign(next.y - cell.y),
     });
   }
-  // Fire the real probe, then freeze the ring mid-expansion.
-  world.oil = 59;
-  fireProbe(world);
-  if (world.probe) world.probe.age = 0.27;
-  world.message = 'Probe -12% — schematic updated through walls';
-  world.messageTime = 3;
-  return { world, screen: 'play' };
+  return {
+    world,
+    screen: 'play',
+    hint: 'WASD / arrows to move — follow the coral EXIT beacon!',
+  };
 }
 
-// Shot 3: board 4 late run, both relays open, charge low at 31%, two
-// statics hunting, afterimage trail behind the chip.
+// Shot 3: level 4 late run, both gates open, oil nearly gone, two
+// shades hunting, dash streak behind the cartographer.
 function shotLate() {
   const world = createWorld(3);
   const path = solutionPath(world);
@@ -173,6 +160,7 @@ function shotLate() {
   world.chalk = 2;
   world.dashing = true;
   inkAtlas(world, path, at, 81);
+  world.route = path.slice(0, at + 1);
   // Second shade joins the hunt for the late-game squeeze.
   if (world.shades.length < 2) {
     world.shades.push({
@@ -191,13 +179,13 @@ function shotLate() {
       life: 0.45 - i * 0.045,
     });
   }
-  world.message = 'Charge low — dash for the exit LED!';
+  world.message = 'Oil running low — dash for the beacon!';
   world.messageTime = 3;
   return { world, screen: 'play' };
 }
 
-// Shot 4: board 4 clear — chip standing on the green exit LED,
-// compact translucent panel, three stars, schematic almost full.
+// Shot 4: level 4 clear — cartographer standing on the exit, compact
+// translucent panel, three stars, atlas almost fully inked.
 function shotClear() {
   const world = createWorld(3);
   const path = solutionPath(world);
@@ -215,6 +203,7 @@ function shotClear() {
   world.oil = 24;
   world.chalk = 2;
   inkAtlas(world, path, path.length - 1, 92);
+  world.route = path.slice();
   if (world.shades[0]) placeShade(world, world.shades[0], 6, 9);
   return { world, screen: 'clear' };
 }
